@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aires de pique-nique en France</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- Rail vertical (haut-gauche) : boutons collés, style barre de zoom -->
+  <div id="toolbar" aria-label="Filtres">
+    <div id="eqButtons"></div>
+    <button id="btnNote" class="tool-btn action-note" title="Filtrer par note">
+      <span class="tool-ico">⭐</span><span id="noteBadge" class="badge" hidden></span>
+    </button>
+    <!-- Popover note, ancré à droite du rail -->
+    <div id="notePop" class="popover" hidden>
+      <div class="pop-head">Filtrer par note</div>
+      <div class="pop-row">
+        <label>Min<input id="noteMin" type="number" min="1" max="5" step="1" value="3" /></label>
+        <label>Max<input id="noteMax" type="number" min="1" max="5" step="1" value="5" /></label>
+      </div>
+      <div class="pop-actions">
+        <button id="noteClear" class="mini-btn">Effacer</button>
+        <button id="noteApply" class="primary-btn small">Appliquer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Colonne droite : card de marque (logo + tagline) au-dessus de la recherche -->
+  <div id="rightStack">
+    <div id="brandCard">
+      <img class="brand-logo-img" src="logo.svg" alt="Pique-Nique Finder" />
+      <div class="brand-tagline">Trouvez le spot parfait pour votre pique-nique</div>
+    </div>
+
+    <!-- Panneau de recherche unifié à deux modes exclusifs (§6.1) -->
+    <div id="searchPanel">
+    <div class="seg">
+      <button id="tabLieu" class="seg-btn active" data-mode="lieu">🔍 Lieu</button>
+      <button id="tabItineraire" class="seg-btn" data-mode="itineraire">🧭 Itinéraire</button>
+    </div>
+
+    <!-- Mode Lieu -->
+    <div id="panelLieu" class="panel-body">
+      <div class="field autocomplete">
+        <input id="searchInput" type="text" placeholder="Rechercher un lieu ou une ville…"
+               autocomplete="off" />
+        <button class="clear-btn" data-clear="searchInput" title="Effacer">×</button>
+        <ul class="suggestions" id="searchSuggestions"></ul>
+      </div>
+    </div>
+
+    <!-- Mode Itinéraire -->
+    <div id="panelItineraire" class="panel-body" hidden>
+
+      <!-- Résumé compact (affiché après calcul, remplace le formulaire) -->
+      <div id="itinSummary" hidden>
+        <div class="summary-main">
+          <span id="summaryRoute" class="summary-route"></span>
+          <div class="summary-actions">
+            <button id="btnEditItin" class="icon-btn" title="Modifier l'itinéraire">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+            </button>
+            <button id="btnClearItin" class="icon-btn" title="Effacer l'itinéraire et vider la carte">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                   stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="summarySub" class="summary-sub"></div>
+      </div>
+
+      <!-- Formulaire éditable -->
+      <div id="itinForm">
+        <div class="field autocomplete">
+          <input id="fromInput" type="text" placeholder="Départ…" autocomplete="off" />
+          <button class="clear-btn" data-clear="fromInput" title="Effacer">×</button>
+          <ul class="suggestions" id="fromSuggestions"></ul>
+        </div>
+
+        <div class="swap-row">
+          <button id="btnSwap" class="mini-btn" title="Échanger départ et arrivée">⇅</button>
+        </div>
+
+        <div class="field autocomplete">
+          <input id="toInput" type="text" placeholder="Arrivée…" autocomplete="off" />
+          <button class="clear-btn" data-clear="toInput" title="Effacer">×</button>
+          <ul class="suggestions" id="toSuggestions"></ul>
+        </div>
+
+        <div class="mode-row">
+          <label><input type="radio" name="travelMode" value="car" checked /> 🚗 Voiture</label>
+          <label><input type="radio" name="travelMode" value="bike" /> 🚲 Vélo</label>
+        </div>
+
+        <a id="toggleTime" href="#" class="link">Indiquer une heure de départ</a>
+        <div id="timeFields" hidden>
+          <label class="time-label">Heure de départ
+            <input id="startTime" type="time" />
+          </label>
+          <label class="time-label">Position à
+            <input id="targetTime" type="time" />
+          </label>
+        </div>
+
+        <div class="slider-row">
+          <label id="distLabel">Aires à moins de 10 km</label>
+          <input id="distSlider" type="range" min="5" max="50" step="5" value="10" />
+        </div>
+
+        <button id="btnRoute" class="primary-btn">🧭 Itinéraire</button>
+      </div>
+
+      <ul id="routeList" class="route-list"></ul>
+      <a id="mapsLink" class="link" target="_blank" rel="noopener" hidden>Voir dans maps ↗</a>
+    </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
