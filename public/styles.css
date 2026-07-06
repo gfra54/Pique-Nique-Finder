@@ -384,3 +384,28 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
 .rate-stars span { cursor: pointer; font-size: 18px; color: #d1d5db; }
 .rate-stars span.hot { color: #f59e0b; }
 .note-summary { font-size: 12px; color: #6b7280; }
+
+/* --- Mobile : rail de filtres en bas à droite, boutons/emoji plus petits --- */
+@media (max-width: 640px) {
+  #toolbar {
+    top: auto;
+    left: auto;
+    bottom: 24px;   /* au-dessus de l'attribution */
+    right: 12px;
+  }
+  .tool-btn { width: 30px; height: 30px; font-size: 13px; }
+  #eqButtons .tool-btn.active::after { width: 12px; height: 12px; font-size: 8px; }
+
+  /* Le popover de note s'ouvre vers la gauche (le rail est à droite) */
+  .popover {
+    left: auto;
+    right: calc(100% + 8px);
+    bottom: 0;
+  }
+  .popover::before {
+    left: auto;
+    right: -5px;
+    bottom: 12px;
+    box-shadow: 2px -2px 4px rgba(0, 0, 0, .06);
+  }
+}
