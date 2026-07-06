@@ -77,10 +77,45 @@ const map = L.map('map', { zoomControl: false }).setView([46.5, 2], 6);
 // Zoom en bas-gauche : libère le coin haut-gauche pour le rail de filtres.
 const zoomControl = L.control.zoom({ position: 'bottomleft' }).addTo(map);
 // (le bouton « ma position » est ajouté en bas de fichier, après la déf. de CROSSHAIR_SVG)
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '© OpenStreetMap',
-}).addTo(map);
+// Fonds de carte disponibles (tous gratuits, sans clé API). Le choix est
+// mémorisé (localStorage 'map-style') et modifiable via le sélecteur de couches.
+const baseLayers = {
+  'Plan (OSM)': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '© OpenStreetMap',
+  }),
+  'Clair (Positron)': L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
+  }),
+  'Coloré (Voyager)': L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
+  }),
+  'Sombre (Dark)': L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
+  }),
+  'Relief (OpenTopo)': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap',
+  }),
+  'Satellite (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Imagery © Esri',
+  }),
+};
+let currentBaseName = (() => {
+  const saved = localStorage.getItem('map-style');
+  return saved && baseLayers[saved] ? saved : 'Plan (OSM)';
+})();
+baseLayers[currentBaseName].addTo(map);
+
+// Change de fond de carte (via le menu du bouton « layers » de la barre de zoom).
+function switchBaseLayer(name) {
+  if (baseLayers[name] && name !== currentBaseName) {
+    map.removeLayer(baseLayers[currentBaseName]);
+    baseLayers[name].addTo(map);
+    currentBaseName = name;
+    localStorage.setItem('map-style', name);
+    renderLayerMenu();
+  }
+  toggleLayerMenu(false);
+}
 
 const clusterGroup = L.markerClusterGroup({
   chunkedLoading: true,
@@ -889,6 +924,51 @@ function addLocateButton(zoomCtrl) {
   L.DomEvent.on(btn, 'click', (e) => { L.DomEvent.stop(e); locateMe(); });
 }
 
+// Icône « layers » (SVG inline) pour le bouton de fond de carte.
+const LAYERS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+  <polyline points="2 17 12 22 22 17"></polyline>
+  <polyline points="2 12 12 17 22 12"></polyline>
+</svg>`;
+
+let layerMenuEl = null;
+// Ajoute le bouton « fond de carte » dans la barre de zoom (à la suite du zoom + cible).
+function addLayersButton(zoomCtrl) {
+  const btn = L.DomUtil.create('a', 'leaflet-control-zoom-layers', zoomCtrl.getContainer());
+  btn.href = '#';
+  btn.title = 'Fond de carte (plan, satellite…)';
+  btn.setAttribute('role', 'button');
+  btn.setAttribute('aria-label', 'Fond de carte');
+  btn.innerHTML = LAYERS_SVG;
+  L.DomEvent.disableClickPropagation(btn);
+  L.DomEvent.on(btn, 'click', (e) => { L.DomEvent.stop(e); toggleLayerMenu(); });
+}
+// Construit le menu de choix de fond (posé dans le conteneur carte, en bas-gauche).
+function buildLayerMenu() {
+  const el = L.DomUtil.create('div', 'layer-menu', map.getContainer());
+  el.style.display = 'none';
+  for (const name of Object.keys(baseLayers)) {
+    const item = L.DomUtil.create('button', 'layer-item', el);
+    item.textContent = name;
+    item.dataset.name = name;
+    L.DomEvent.on(item, 'click', (e) => { L.DomEvent.stop(e); switchBaseLayer(name); });
+  }
+  L.DomEvent.disableClickPropagation(el);
+  layerMenuEl = el;
+  renderLayerMenu();
+  map.on('click', () => toggleLayerMenu(false)); // clic carte → ferme
+}
+function renderLayerMenu() {
+  if (!layerMenuEl) return;
+  layerMenuEl.querySelectorAll('.layer-item').forEach((b) =>
+    b.classList.toggle('active', b.dataset.name === currentBaseName));
+}
+function toggleLayerMenu(force) {
+  if (!layerMenuEl) return;
+  const show = force === undefined ? layerMenuEl.style.display === 'none' : force;
+  layerMenuEl.style.display = show ? 'block' : 'none';
+}
+
 function locateMe() {
   if (!navigator.geolocation) { alert('Géolocalisation indisponible.'); return; }
   navigator.geolocation.getCurrentPosition(
@@ -965,4 +1045,6 @@ function restoreFromURL() {
 
 /* ------------------------------- Go ------------------------------------ */
 addLocateButton(zoomControl); // CROSSHAIR_SVG est défini à ce stade
+addLayersButton(zoomControl); // bouton « fond de carte » dans la barre de zoom
+buildLayerMenu();
 boot();

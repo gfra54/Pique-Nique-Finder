@@ -71,6 +71,41 @@ body {
 .leaflet-control-zoom-locate svg { display: block; }
 .leaflet-control-zoom-locate:hover { color: #16a34a; }
 
+/* Bouton « fond de carte » dans la barre de zoom + son menu */
+.leaflet-control-zoom-layers {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  color: #333;
+}
+.leaflet-control-zoom-layers svg { display: block; }
+.leaflet-control-zoom-layers:hover { color: #16a34a; }
+.layer-menu {
+  position: absolute;
+  left: 52px;
+  bottom: 18px;
+  z-index: 1000;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+}
+.layer-item {
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #374151;
+  cursor: pointer;
+}
+.layer-item:hover { background: #f3f4f6; }
+.layer-item.active { background: #ecfdf5; color: #15803d; font-weight: 700; }
+
 /* Badge de plage de note sur ⭐ (dans le coin, à l'intérieur) */
 .badge {
   position: absolute;
