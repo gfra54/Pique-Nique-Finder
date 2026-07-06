@@ -82,7 +82,14 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap',
 }).addTo(map);
 
-const clusterGroup = L.markerClusterGroup({ chunkedLoading: true });
+const clusterGroup = L.markerClusterGroup({
+  chunkedLoading: true,
+  showCoverageOnHover: false,
+  // Un groupe s'affiche comme une pin classique (pas de rond avec le nombre).
+  // Le clic zoome dessus (comportement markercluster) et le zoom déclusterise :
+  // on découvre de plus en plus de lieux au fur et à mesure.
+  iconCreateFunction: () => new L.Icon.Default(),
+});
 map.addLayer(clusterGroup);
 
 // C3 — permalink de l'état carte à chaque moveend.
