@@ -77,32 +77,44 @@ const map = L.map('map', { zoomControl: false }).setView([46.5, 2], 6);
 // Zoom en bas-gauche : libère le coin haut-gauche pour le rail de filtres.
 const zoomControl = L.control.zoom({ position: 'bottomleft' }).addTo(map);
 // (le bouton « ma position » est ajouté en bas de fichier, après la déf. de CROSSHAIR_SVG)
-// Fonds de carte disponibles (tous gratuits, sans clé API). Le choix est
-// mémorisé (localStorage 'map-style') et modifiable via le sélecteur de couches.
-const baseLayers = {
-  'Plan (OSM)': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '© OpenStreetMap',
-  }),
-  'Clair (Positron)': L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
-  }),
-  'Coloré (Voyager)': L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
-  }),
-  'Sombre (Dark)': L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO',
-  }),
-  'Relief (OpenTopo)': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-    maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap',
-  }),
-  'Satellite (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-    maxZoom: 19, attribution: 'Imagery © Esri',
-  }),
-};
-let currentBaseName = (() => {
-  const saved = localStorage.getItem('map-style');
-  return saved && baseLayers[saved] ? saved : 'Plan (OSM)';
-})();
+// Fonds de carte disponibles (tous gratuits, sans clé API). Chaque style porte un
+// nom court + un template d'URL servant à la fois à la couche et à la vignette
+// d'aperçu (une vraie tuile au-dessus des Alpes/Méditerranée).
+const BASE_STYLES = [
+  { id: 'plan', key: 'Plan (OSM)', short: 'Plan',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    opts: { maxZoom: 19, attribution: '© OpenStreetMap' } },
+  { id: 'positron', key: 'Clair (Positron)', short: 'Clair',
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    opts: { maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO' } },
+  { id: 'voyager', key: 'Coloré (Voyager)', short: 'Coloré',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    opts: { maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO' } },
+  { id: 'dark', key: 'Sombre (Dark)', short: 'Sombre',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    opts: { maxZoom: 20, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO' } },
+  { id: 'opentopo', key: 'Relief (OpenTopo)', short: 'Relief',
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    opts: { maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap' } },
+  { id: 'satellite', key: 'Satellite (Esri)', short: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    opts: { maxZoom: 19, attribution: 'Imagery © Esri' } },
+];
+const baseLayers = {};
+for (const s of BASE_STYLES) baseLayers[s.key] = L.tileLayer(s.url, s.opts);
+const styleId = (key) => (BASE_STYLES.find((s) => s.key === key) || {}).id;
+const styleKeyFromId = (id) => (BASE_STYLES.find((s) => s.id === id) || {}).key;
+
+// Vignette d'aperçu : tuile fixe z5/x16/y11 (France est / Alpes / Méditerranée).
+function previewUrl(s) {
+  const sub = typeof s.opts.subdomains === 'string' ? s.opts.subdomains[0]
+    : Array.isArray(s.opts.subdomains) ? s.opts.subdomains[0] : 'a';
+  return s.url
+    .replace('{s}', sub).replace('{z}', '5').replace('{x}', '16').replace('{y}', '11').replace('{r}', '');
+}
+// Style initial depuis le permalink (?style=…), sinon défaut. Pas de localStorage :
+// le fond de carte fait partie de l'état d'URL partageable.
+let currentBaseName = styleKeyFromId(initialParams.get('style')) || 'Plan (OSM)';
 baseLayers[currentBaseName].addTo(map);
 
 // Change de fond de carte (via le menu du bouton « layers » de la barre de zoom).
@@ -111,8 +123,8 @@ function switchBaseLayer(name) {
     map.removeLayer(baseLayers[currentBaseName]);
     baseLayers[name].addTo(map);
     currentBaseName = name;
-    localStorage.setItem('map-style', name);
     renderLayerMenu();
+    syncURL();
   }
   toggleLayerMenu(false);
 }
@@ -141,6 +153,7 @@ function syncURL() {
 
   for (const eq of activeEq) p.append('eq', eq);
   if (openLieuId) p.set('lieu', openLieuId);
+  if (currentBaseName !== 'Plan (OSM)') p.set('style', styleId(currentBaseName));
 
   p.set('panel', searchMode);
   // On stocke le label (nom saisi/résolu) à côté des coordonnées → au rechargement,
@@ -947,11 +960,14 @@ function addLayersButton(zoomCtrl) {
 function buildLayerMenu() {
   const el = L.DomUtil.create('div', 'layer-menu', map.getContainer());
   el.style.display = 'none';
-  for (const name of Object.keys(baseLayers)) {
+  for (const s of BASE_STYLES) {
     const item = L.DomUtil.create('button', 'layer-item', el);
-    item.textContent = name;
-    item.dataset.name = name;
-    L.DomEvent.on(item, 'click', (e) => { L.DomEvent.stop(e); switchBaseLayer(name); });
+    item.dataset.name = s.key;
+    item.title = s.key;
+    item.innerHTML =
+      `<img class="layer-thumb" src="${previewUrl(s)}" alt="" loading="lazy" />` +
+      `<span class="layer-name">${s.short}</span>`;
+    L.DomEvent.on(item, 'click', (e) => { L.DomEvent.stop(e); switchBaseLayer(s.key); });
   }
   L.DomEvent.disableClickPropagation(el);
   layerMenuEl = el;
@@ -966,7 +982,7 @@ function renderLayerMenu() {
 function toggleLayerMenu(force) {
   if (!layerMenuEl) return;
   const show = force === undefined ? layerMenuEl.style.display === 'none' : force;
-  layerMenuEl.style.display = show ? 'block' : 'none';
+  layerMenuEl.style.display = show ? 'grid' : 'none'; // 'grid' pour ne pas écraser le CSS
 }
 
 function locateMe() {

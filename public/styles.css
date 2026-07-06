@@ -86,25 +86,29 @@ body {
   bottom: 18px;
   z-index: 1000;
   background: #fff;
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  min-width: 150px;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr); /* 2 colonnes × 3 lignes */
+  gap: 6px;
+  width: 210px;
 }
 .layer-item {
-  text-align: left;
-  border: none;
-  background: transparent;
-  padding: 7px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: #374151;
+  padding: 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
 }
-.layer-item:hover { background: #f3f4f6; }
-.layer-item.active { background: #ecfdf5; color: #15803d; font-weight: 700; }
+.layer-item:hover { border-color: #16a34a; }
+.layer-item.active { border-color: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, .3); }
+.layer-thumb { width: 100%; height: 46px; object-fit: cover; display: block; background: #f3f4f6; }
+.layer-name { font-size: 11px; color: #374151; padding: 4px 2px; text-align: center; }
+.layer-item.active .layer-name { color: #15803d; font-weight: 700; }
 
 /* Badge de plage de note sur ⭐ (dans le coin, à l'intérieur) */
 .badge {
