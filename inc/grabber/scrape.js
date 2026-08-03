@@ -24,10 +24,17 @@ export async function scrapeAireDetail(id) {
     return String(txt).replace(':', '').trim();
   };
 
+  // UNE SEULE photo par fiche : celle de l'aire. Le bas de page (« Aires à
+  // proximité ») affiche les vignettes d'AUTRES aires — elles sont enveloppées
+  // dans un <a> vers leur propre fiche, contrairement à la photo principale
+  // (hors lien, width=300). C'est ce critère structurel qui les sépare ; l'alt
+  // ne diffère que par une majuscule (« Photo » / « photo »), trop fragile.
   const photos = [];
   $('img[src*="photos/"]').each((_, img) => {
+    if (photos.length) return;                       // la première suffit
+    if ($(img).closest('a').length) return;          // vignette d'aire voisine
     const src = ($(img).attr('src') || '').trim();
-    if (src && !photos.includes(src)) photos.push(src);
+    if (src) photos.push(src);
   });
 
   const equipements = {};

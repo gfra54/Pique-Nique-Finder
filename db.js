@@ -14,6 +14,8 @@ export let db = null;
 export const lieuxCol = () => db.collection('lieux');
 export const notesCol = () => db.collection('notes');
 export const departementsCol = () => db.collection('departements');
+// Itinéraires partagés : créés à la demande (bouton « Partager »), _id = code court.
+export const itinerairesCol = () => db.collection('itineraires');
 
 /**
  * Établit la connexion MongoDB, la teste (ping) et crée les index.
@@ -49,5 +51,6 @@ async function ensureIndexes() {
     lieuxCol().createIndex({ updatedAt: 1 }),           // sync incrémentale
     lieuxCol().createIndex({ valid: 1 }),               // exclusion des lieux invalides
     notesCol().createIndex({ lieuId: 1 }),
+    itinerairesCol().createIndex({ updatedAt: 1 }),
   ]);
 }

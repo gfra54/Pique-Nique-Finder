@@ -1,0 +1,186 @@
+// Import « pseudo-aires » depuis OpenStreetMap via l'API Overpass.
+// Trois thématiques : aires de jeux (leisure=playground), aires de repos
+// (highway=rest_area) et aires de service (highway=services). Chaque élément OSM
+// est projeté sur le contrat d'équipements figé (inc/core/equipements.js) afin de
+// se comporter comme une aire normale vis-à-vis du filtre thématique du frontend.
+import { EQ_KEYS } from '../core/equipements.js';
+import { sleep } from '../core/http.js';
+
+// Endpoints Overpass publics : on tente le premier, puis le second en secours.
+const ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+];
+
+const USER_AGENT =
+  'pique-nique-finder/2.0 (+https://github.com; import OSM respectueux, throttlé)';
+
+/**
+ * Définition des thématiques importées.
+ *  - `filter`  : fragment Overpass QL (sans le sélecteur d'aire, ajouté par bbox).
+ *  - `base`    : équipements toujours actifs pour la thématique.
+ *  - `defautNom`: nom de repli quand l'élément OSM n'a pas de tag `name`.
+ */
+export const KINDS = {
+  'aire-de-jeux': {
+    label: 'Aire de jeux',
+    filter: '["leisure"="playground"]',
+    base: ['Aire de jeux'],
+    defautNom: 'Aire de jeux',
+  },
+  'aire-de-repos': {
+    label: 'Aire de repos',
+    filter: '["highway"="rest_area"]',
+    base: ['Parking', 'Table & banc'],
+    defautNom: 'Aire de repos',
+  },
+  'aire-de-service': {
+    label: 'Aire de service',
+    filter: '["highway"="services"]',
+    base: ['Parking', 'Wc'],
+    defautNom: 'Aire de service',
+  },
+};
+
+/** Renvoie true si un tag OSM « oui-ish » (yes/designated/limited/customers). */
+const yesish = (v) => ['yes', 'designated', 'limited', 'customers', 'public'].includes(v);
+
+/**
+ * Dérive les équipements actifs d'un élément OSM : base de la thématique +
+ * enrichissement selon les tags présents. Retourne un objet `{ EQ_KEY: bool }`
+ * couvrant les 9 clés (les absentes à false), directement consommable par
+ * `normalizeLieu`.
+ * @param {string} kind
+ * @param {Record<string,string>} tags
+ */
+function equipementsFromTags(kind, tags = {}) {
+  const actifs = new Set(KINDS[kind].base);
+
+  if (yesish(tags.wheelchair)) actifs.add('Acces handicape');
+  if (yesish(tags.toilets) || tags.toilets === 'yes') actifs.add('Wc');
+  if (yesish(tags.drinking_water)) actifs.add('Point eau');
+  if (yesish(tags.bench)) actifs.add('Table & banc');
+  if (yesish(tags.waste_basket) || yesish(tags.waste_disposal)) actifs.add('Poubelle');
+  if (yesish(tags.bbq) || yesish(tags.barbecue_grill)) actifs.add('Barbecue');
+  if (tags.leisure === 'playground') actifs.add('Aire de jeux');
+
+  const eq = {};
+  for (const key of EQ_KEYS) eq[key] = actifs.has(key);
+  return eq;
+}
+
+/**
+ * Projette un élément Overpass (node/way/relation avec `out center`) vers une
+ * fiche brute { _id, kind, raw } prête pour `normalizeLieu`, ou `null` si les
+ * coordonnées sont inexploitables.
+ * @param {object} el élément Overpass
+ * @param {string} kind thématique
+ */
+export function elementToRaw(el, kind) {
+  const lat = el.type === 'node' ? el.lat : el.center?.lat;
+  const lon = el.type === 'node' ? el.lon : el.center?.lon;
+  if (typeof lat !== 'number' || typeof lon !== 'number') return null;
+
+  const tags = el.tags || {};
+  const typeChar = el.type[0]; // n / w / r
+  return {
+    _id: `osm:${typeChar}${el.id}`,
+    kind,
+    raw: {
+      id: `osm:${typeChar}${el.id}`,
+      nom: (tags.name || KINDS[kind].defautNom).trim(),
+      description: (tags.description || '').trim(),
+      latitude: lat,
+      longitude: lon,
+      photos: [],
+      equipements: equipementsFromTags(kind, tags),
+    },
+  };
+}
+
+/**
+ * Construit la requête Overpass QL pour une bbox et un sous-ensemble de
+ * thématiques. `out center tags` fournit un point même pour les ways/relations.
+ * @param {[number,number,number,number]} bbox [south, west, north, east]
+ * @param {string[]} kinds clés de KINDS à interroger
+ */
+function buildQuery(bbox, kinds) {
+  const [s, w, n, e] = bbox;
+  const box = `(${s},${w},${n},${e})`;
+  // Bbox brute : on assume le débordement sur les zones limitrophes (import plus
+  // léger côté Overpass qu'un filtre `area` France, qui déclenche plus de 429).
+  const parts = kinds.map((k) => `  nwr${KINDS[k].filter}${box};`).join('\n');
+  return `[out:json][timeout:180];\n(\n${parts}\n);\nout center tags;`;
+}
+
+/**
+ * Interroge Overpass pour une bbox. Tente chaque endpoint avec retries ; renvoie
+ * la liste d'éléments (`[]` possible) ou `null` si tout a échoué (cellule
+ * ignorée, ré-exécutable).
+ * @param {[number,number,number,number]} bbox
+ * @param {string[]} kinds
+ * @param {{timeoutMs?:number, retries?:number}} [opts]
+ * @returns {Promise<object[]|null>}
+ */
+export async function fetchOverpass(bbox, kinds, { timeoutMs = 185000, retries = 1 } = {}) {
+  const query = buildQuery(bbox, kinds);
+  for (const endpoint of ENDPOINTS) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'User-Agent': USER_AGENT,
+          },
+          body: query,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.status === 429 || res.status === 504) throw new Error(`HTTP ${res.status} (surcharge)`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        return Array.isArray(json.elements) ? json.elements : [];
+      } catch (err) {
+        const last = endpoint === ENDPOINTS[ENDPOINTS.length - 1] && attempt === retries;
+        console.warn(`⚠️  Overpass ${endpoint} échec: ${err.message}${last ? ' (cellule ignorée)' : ' — retry'}`);
+        if (last) return null;
+        await sleep(2000 * (attempt + 1)); // backoff avant retry / bascule endpoint
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Découpe le territoire couvert (métropole + Corse + DROM) en cellules bbox.
+ * Des cellules plus petites gardent chaque réponse Overpass légère et évitent les
+ * timeouts dans les zones denses.
+ * @param {number} [stepLat] pas en degrés de latitude
+ * @param {number} [stepLon] pas en degrés de longitude
+ * @returns {Array<[number,number,number,number]>} bboxes [s,w,n,e]
+ */
+export function franceCells(stepLat = 1, stepLon = 1.5) {
+  // Boîtes englobantes larges (on interroge, Overpass renvoie vide si rien).
+  const regions = [
+    { name: 'metropole', s: 41.0, w: -5.4, n: 51.2, e: 9.8 },
+    { name: 'guadeloupe', s: 15.8, w: -61.9, n: 16.6, e: -60.9 },
+    { name: 'martinique', s: 14.3, w: -61.3, n: 14.9, e: -60.7 },
+    { name: 'guyane', s: 2.0, w: -54.7, n: 6.0, e: -51.5 },
+    { name: 'reunion', s: -21.5, w: 55.1, n: -20.8, e: 55.9 },
+    { name: 'mayotte', s: -13.1, w: 45.0, n: -12.6, e: 45.4 },
+  ];
+  const cells = [];
+  for (const r of regions) {
+    for (let lat = r.s; lat < r.n; lat += stepLat) {
+      for (let lon = r.w; lon < r.e; lon += stepLon) {
+        cells.push([
+          +lat.toFixed(4),
+          +lon.toFixed(4),
+          +Math.min(lat + stepLat, r.n).toFixed(4),
+          +Math.min(lon + stepLon, r.e).toFixed(4),
+        ]);
+      }
+    }
+  }
+  return cells;
+}

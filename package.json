@@ -11,6 +11,11 @@
     "dev": "nodemon server.js",
     "start": "node server.js",
     "grab": "node tools/grab.js",
+    "import": "node tools/import-osm.js",
+    "stations": "node tools/import-stations.js",
+    "overrides": "node tools/apply-overrides.js",
+    "photos": "node tools/fetch-photos.js",
+    "refresh-photos": "node tools/refresh-photos.js",
     "migrate": "node tools/migrate.js"
   },
   "author": "",
@@ -23,7 +28,9 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "mongodb": "^6.12.0",
-    "node-cron": "^3.0.3"
+    "node-cron": "^3.0.3",
+    "pdfkit": "^0.19.1",
+    "sharp": "^0.35.3"
   },
   "devDependencies": {
     "nodemon": "^3.1.10"

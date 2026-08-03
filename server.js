@@ -16,9 +16,11 @@ import * as lieux from './routes/lieux.js';
 import * as notes from './routes/notes.js';
 import * as equipements from './routes/equipements.js';
 import * as admin from './routes/admin.js';
+import * as itineraires from './routes/itineraires.js';
+import * as print from './routes/print.js';
 
 // L'ordre compte : `lieux` (/:id) avant `notes` (/:id/notes) — chemins disjoints.
-const routes = { lieux, notes, equipements, admin };
+const routes = { lieux, notes, equipements, admin, itineraires, print };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -43,6 +45,10 @@ app.use((req, _res, next) => {
 
 // Rate limit sur /api/lieux (protège surtout le POST des notes).
 app.use('/api/lieux', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHeaders: false }));
+// Itinéraires partagés : création/mise à jour appelées à chaque modification.
+app.use('/api/itineraires', rateLimit({ windowMs: 60_000, max: 90, standardHeaders: true, legacyHeaders: false }));
+// Feuille de route PDF : coûteuse (tuiles + photos + rendu) → quota serré.
+app.use('/api/print', rateLimit({ windowMs: 60_000, max: 12, standardHeaders: true, legacyHeaders: false }));
 
 // Montage automatique des routers sous /api/<routePath>.
 for (const name in routes) {
@@ -54,6 +60,10 @@ for (const name in routes) {
   app.use(`/api${mod.routePath}`, mod.default);
   console.log(`🔗 /api${mod.routePath} (${name})`);
 }
+
+// Liens courts /i/<code> : servent l'app, qui résout le code via l'API et
+// restaure l'état. (Les assets d'index.html sont référencés en absolu.)
+app.get('/i/:id', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 // Frontend statique à la racine.
 app.use('/', express.static(path.join(__dirname, 'public')));

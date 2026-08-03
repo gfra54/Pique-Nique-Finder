@@ -23,15 +23,17 @@ const URL_DEP = (dep) =>
  *
  * @param {string} dep code département
  * @param {number} ttlMs fraîcheur du cache (ms)
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ids:string[], source:'cache'|'fetched'|'fallback'}>}
+ *   `source` : 'cache' = TTL frais, 'fetched' = récupéré en ligne,
+ *   'fallback' = échec réseau, ids servis depuis un cache périmé.
  */
 export async function collectIds(dep, ttlMs) {
   const cached = await departementsCol().findOne({ _id: dep });
   const fresh = cached && Date.now() - new Date(cached.fetchedAt).getTime() < ttlMs;
-  if (fresh) return cached.ids;
+  if (fresh) return { ids: cached.ids, source: 'cache' };
 
   const html = await fetchText(URL_DEP(dep));
-  if (!html) return cached?.ids ?? [];
+  if (!html) return { ids: cached?.ids ?? [], source: 'fallback' };
 
   // Regex d'extraction identique au prototype PHP.
   const ids = [...html.matchAll(/AireDetail\.php\?lieu=(\d+)/g)].map((m) => m[1]);
@@ -42,5 +44,5 @@ export async function collectIds(dep, ttlMs) {
     { $set: { ids: uniqueIds, html, fetchedAt: new Date() } },
     { upsert: true },
   );
-  return uniqueIds;
+  return { ids: uniqueIds, source: 'fetched' };
 }
