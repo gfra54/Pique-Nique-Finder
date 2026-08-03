@@ -36,6 +36,8 @@ router.get('/', handleResponse(async (req) => {
     noteMin: parseNum(req.query.note_min),
     noteMax: parseNum(req.query.note_max),
     updatedSince: updatedSinceRaw && !isNaN(updatedSinceRaw) ? updatedSinceRaw : undefined,
+    // `source` accepte une liste séparée par des virgules (ou le param répété).
+    source: toArray(req.query.source).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean),
   };
   return await listLieux(filters);
 }));

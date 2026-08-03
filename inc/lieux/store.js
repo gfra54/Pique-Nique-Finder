@@ -16,6 +16,22 @@ export function toListItem(doc, withDescription = false) {
     equipements: doc.equipementsActifs || [], // = equipementsActifs
     note_avg: doc.noteAvg ?? null,
     note_count: doc.noteCount ?? 0,
+    // Provenance : 'pique-nique.info' (défaut) ou 'openstreetmap' (pseudo-aires).
+    // `kind` distingue la thématique OSM (aire-de-jeux / -repos / -service) et
+    // pilote la couleur du pin côté frontend.
+    source: doc.source || 'pique-nique.info',
+    kind: doc.kind || null,
+    // Photo « niveau rue » récupérée par tools/fetch-photos.js (Panoramax…),
+    // utilisée en repli quand la fiche n'a pas de photo d'origine. `credit` est
+    // l'attribution à afficher (obligatoire pour les licences CC-BY-SA).
+    photo_street: (doc.photoStreet && doc.photoStreet.url) || null,
+    photo_street_credit: (doc.photoStreet && doc.photoStreet.attribution) || null,
+    // Toutes les vues récupérées (une par fournisseur, + la vue aérienne).
+    // `provider` sert au frontend à ordonner la galerie : niveau rue d'abord,
+    // photo d'origine ensuite, vue aérienne en dernier.
+    photos_street: (doc.photosStreet || [])
+      .filter((p) => p && p.url)
+      .map((p) => ({ url: p.url, credit: p.attribution || p.provider, provider: p.provider })),
   };
   if (withDescription) item.description = doc.description || '';
   return item;
@@ -39,6 +55,16 @@ function buildQuery(f = {}) {
 
   if (Array.isArray(f.eq) && f.eq.length) {
     query.equipementsActifs = { $all: f.eq };
+  }
+
+  // Filtre par provenance (chargement séparé côté frontend : aires
+  // pique-nique.info chargées en entier, pseudo-aires chargées par bbox). Une
+  // liste est acceptée — le frontend charge OSM, stations-service et aires IGN
+  // en une seule requête bbox.
+  if (Array.isArray(f.source) && f.source.length) {
+    query.source = f.source.length === 1 ? f.source[0] : { $in: f.source };
+  } else if (typeof f.source === 'string' && f.source) {
+    query.source = f.source;
   }
 
   if (typeof f.noteMin === 'number' || typeof f.noteMax === 'number') {
