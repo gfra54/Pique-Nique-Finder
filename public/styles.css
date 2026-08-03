@@ -38,6 +38,8 @@ body {
   cursor: pointer;
 }
 .tool-btn:hover { background: #f4f4f4; }
+/* Picto image (à la place d'un emoji) — même gabarit optique que les emojis */
+.tool-ico-img { width: 19px; height: 19px; object-fit: contain; display: block; }
 /* Coins arrondis seulement en haut du 1er et en bas du dernier bouton */
 #eqButtons .tool-btn:first-child { border-top-left-radius: 8px; border-top-right-radius: 8px; }
 #btnNote { border-bottom: none; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
@@ -218,6 +220,32 @@ body {
 .seg-btn.active { background: #fff; color: #16a34a; box-shadow: inset 0 -2px 0 #16a34a; }
 .panel-body { padding: 10px; display: flex; flex-direction: column; gap: 9px; }
 
+/* Card réduite : jamais visible en desktop (voir la media query mobile). */
+#panelMini { display: none; }
+.panel-mini {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mini-title { font-size: 13px; font-weight: 700; color: #16a34a; }
+.mini-summary {
+  max-width: 100%;
+  font-size: 12px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-cta { font-size: 10px; color: #9ca3af; }
+
 .field { position: relative; }
 .field input[type="text"], .field input[type="time"], .time-label input {
   width: 100%;
@@ -360,6 +388,96 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
 .mini-btn.loading::after { border-color: rgba(0,0,0,.25); border-top-color: #374151; }
 @keyframes btnspin { to { transform: rotate(360deg); } }
 
+/* --- Étapes du trajet (liste réordonnable par glisser-déposer) --- */
+#etapesBox { display: flex; flex-direction: column; gap: 6px; }
+.etapes-head { font-size: 12px; font-weight: 700; color: #374151; }
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #374151;
+  cursor: pointer;
+}
+.toggle-row input { accent-color: #16a34a; width: 15px; height: 15px; cursor: pointer; }
+.etapes-hint { font-size: 11px; color: #9ca3af; }
+/* Récap final : total du trajet + surcoût des étapes */
+.etape-recap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+.recap-total { font-size: 13px; font-weight: 700; color: #111827; }
+.recap-delta { font-size: 11.5px; color: #4b5563; }
+.etape-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.etape-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #fff;
+}
+.etape-list li.etape-fixed { border-style: dashed; color: #6b7280; background: #fafafa; }
+/* Tronçon entre deux points du trajet : distance + durée, sans cadre */
+.etape-list li.etape-leg {
+  border: none;
+  background: none;
+  padding: 0 0 0 13px;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #6b7280;
+}
+.etape-list li.etape-leg::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 0;
+  height: 13px;
+  border-left: 2px dotted #d1d5db;
+}
+/* `touch-action:none` : indispensable pour que le drag au doigt ne scrolle pas la page */
+.etape-list li.etape-item { cursor: grab; touch-action: none; user-select: none; }
+.etape-list li.dragging {
+  cursor: grabbing;
+  position: relative;
+  z-index: 5;
+  border-color: #ea580c;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+}
+.etape-grip { color: #cbd5e1; letter-spacing: -2px; }
+.etape-num {
+  flex: 0 0 auto;
+  width: 16px; height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ea580c;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  border-radius: 50%;
+}
+.etape-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.etape-del {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.etape-del:hover { color: #dc2626; }
+.etape-btn { width: 100%; margin-top: 6px; font-size: 13px; }
+.etape-btn.on { border-color: #ea580c; color: #c2410c; }
+
 .route-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .route-list li {
   border: 1px solid #d1d5db;
@@ -372,12 +490,130 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
 }
 .route-list li.active { border-color: #16a34a; background: #ecfdf5; }
 
+/* --- Actions du trajet : boutons accolés (Maps + partage) --- */
+.btn-addons { display: flex; }
+.addon-btn {
+  flex: 1;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #6b7280;
+  cursor: pointer;
+  text-decoration: none;
+}
+.addon-btn + .addon-btn { border-left: none; }
+.btn-addons .addon-btn:first-child { border-radius: 8px 0 0 8px; }
+.btn-addons .addon-btn:last-child { border-radius: 0 8px 8px 0; }
+.addon-btn:hover { background: #f3f4f6; color: #16a34a; }
+.addon-btn img, .addon-btn svg { display: block; }
+.addon-btn.loading { position: relative; color: transparent !important; pointer-events: none; }
+.addon-btn.loading::after {
+  content: '';
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 14px; height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid rgba(0, 0, 0, .2);
+  border-top-color: #374151;
+  border-radius: 50%;
+  animation: btnspin .6s linear infinite;
+}
+
+.share-result { display: flex; flex-direction: column; gap: 3px; }
+.share-result input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #f0fdf4;
+  font-size: 12px;
+  color: #166534;
+}
+.share-msg { font-size: 11px; color: #6b7280; }
+
+/* Repères du trajet : rond blanc au départ, drapeau à damier à l'arrivée */
+.route-endpoint { background: none; border: none; }
+.route-endpoint svg { display: block; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
+
 /* --- Popups --- */
 .popup-title { font-weight: 700; font-size: 15px; }
 .popup-title a { color: #15803d; text-decoration: none; }
-.popup-photo { margin: 6px 0; border-radius: 6px; }
+/* Galerie de la fiche : défilement horizontal, une photo à la fois */
+.popup-gallery { position: relative; margin: 6px 0; }
+.pg-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  border-radius: 6px;
+  scrollbar-width: none;          /* la nav suffit */
+  -ms-overflow-style: none;
+}
+.pg-track::-webkit-scrollbar { display: none; }
+.pg-slide { position: relative; flex: 0 0 100%; margin: 0; scroll-snap-align: start; }
+.pg-slide img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f3f4f6;
+}
+.pg-slide figcaption {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 8px 6px 3px;
+  font-size: 9px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .6));
+  border-radius: 0 0 6px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px; height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .88);
+  color: #374151;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+.pg-prev { left: 5px; }
+.pg-next { right: 5px; }
+.pg-nav:hover { background: #fff; color: #16a34a; }
+.pg-nav:disabled { opacity: 0; pointer-events: none; }
+.pg-dots { position: absolute; left: 0; right: 0; bottom: 17px; display: flex; justify-content: center; gap: 4px; }
+.pg-dots span {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .55);
+  box-shadow: 0 0 2px rgba(0, 0, 0, .6);
+  cursor: pointer;
+}
+.pg-dots span.on { background: #fff; }
 .popup-eq { font-size: 13px; margin: 4px 0; }
-.popup-links { font-size: 13px; margin: 4px 0; }
+.popup-source { font-size: 12px; color: #6b7280; margin: 2px 0 4px; }
+/* Barre de liens de la fiche (Street View + source), boutons accolés */
+.popup-actions { margin: 6px 0 2px; }
+.popup-actions .addon-btn { height: 28px; }
+/* Retour visuel du bouton « copier l'identifiant » (rendu ~1,4 s). */
+.addon-btn.copied { color: #16a34a; background: #f0fdf4; }
+
+/* Pin coloré des pseudo-aires OSM : divIcon sans le cadre blanc par défaut. */
+.pseudo-pin { background: none; border: none; }
+.pseudo-pin svg { display: block; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.4)); }
 .popup-etape { font-size: 12.5px; color: #6b7280; margin: 4px 0; }
 .notation { margin-top: 6px; border-top: 1px solid #eee; padding-top: 6px; }
 .stars { font-size: 16px; color: #f59e0b; letter-spacing: 1px; }
@@ -394,6 +630,7 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
     right: 12px;
   }
   .tool-btn { width: 30px; height: 30px; font-size: 13px; }
+  .tool-ico-img { width: 16px; height: 16px; }
   #eqButtons .tool-btn.active::after { width: 12px; height: 12px; font-size: 8px; }
 
   /* Le popover de note s'ouvre vers la gauche (le rail est à droite) */
@@ -408,4 +645,18 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
     bottom: 12px;
     box-shadow: 2px -2px 4px rgba(0, 0, 0, .06);
   }
+
+  /* Panneau réduit : toucher la carte rend l'écran au doigt, il ne reste qu'une
+     petite card (onglet + résumé de la recherche) qui se rouvre au toucher. */
+  /* La barre de marque reste, mais réduite au logo : la tagline coûte deux
+     lignes de carte pour une information déjà portée par le logo. */
+  #brandCard { padding: 6px 10px; }
+  .brand-logo-img { height: 22px; }
+  .brand-tagline { display: none; }
+
+  #rightStack.collapsed { align-items: flex-end; }
+  #searchPanel.collapsed { width: auto; max-width: 78vw; }
+  #searchPanel.collapsed > .seg,
+  #searchPanel.collapsed > .panel-body { display: none; }
+  #searchPanel.collapsed #panelMini { display: flex; }
 }

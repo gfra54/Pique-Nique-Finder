@@ -8,7 +8,8 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-  <link rel="stylesheet" href="styles.css" />
+  <!-- Chemins absolus : la page est aussi servie sous /i/<code> (liens courts). -->
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div id="map"></div>
@@ -36,12 +37,20 @@
   <!-- Colonne droite : card de marque (logo + tagline) au-dessus de la recherche -->
   <div id="rightStack">
     <div id="brandCard">
-      <img class="brand-logo-img" src="logo.svg" alt="Pique-Nique Finder" />
+      <img class="brand-logo-img" src="/logo.svg" alt="Pique-Nique Finder" />
       <div class="brand-tagline">Trouvez le spot parfait pour votre pique-nique</div>
     </div>
 
     <!-- Panneau de recherche unifié à deux modes exclusifs (§6.1) -->
     <div id="searchPanel">
+    <!-- Version réduite (mobile) : affichée dès qu'on touche la carte, rouvre
+         le panneau au toucher. -->
+    <button id="panelMini" class="panel-mini" hidden>
+      <span id="miniTitle" class="mini-title">🔍 Lieu</span>
+      <span id="miniSummary" class="mini-summary"></span>
+      <span class="mini-cta">Touchez pour rouvrir la recherche</span>
+    </button>
+
     <div class="seg">
       <button id="tabLieu" class="seg-btn active" data-mode="lieu">🔍 Lieu</button>
       <button id="tabItineraire" class="seg-btn" data-mode="itineraire">🧭 Itinéraire</button>
@@ -125,8 +134,49 @@
         <button id="btnRoute" class="primary-btn">🧭 Itinéraire</button>
       </div>
 
+      <!-- Étapes intermédiaires ajoutées depuis la carte (réordonnables) -->
+      <div id="etapesBox" hidden>
+        <label class="toggle-row" title="Masquer les aires qui ne font pas partie du trajet">
+          <input id="toggleNearby" type="checkbox" checked />
+          <span>Voir les lieux à proximité</span>
+        </label>
+        <div class="etapes-head">Étapes du trajet</div>
+        <ul id="etapeList" class="etape-list"></ul>
+        <div id="etapeRecap" class="etape-recap" hidden></div>
+        <div id="etapesHint" class="etapes-hint"></div>
+      </div>
+
       <ul id="routeList" class="route-list"></ul>
-      <a id="mapsLink" class="link" target="_blank" rel="noopener" hidden>Voir dans maps ↗</a>
+
+      <!-- Actions du trajet : boutons accolés (Google Maps + partage) -->
+      <div id="itinActions" class="btn-addons" hidden>
+        <a id="mapsLink" class="addon-btn" target="_blank" rel="noopener"
+           title="Ouvrir cet itinéraire dans Google Maps">
+          <img src="https://maps.google.com/favicon.ico" alt="Google Maps" width="16" height="16" />
+        </a>
+        <button id="btnPrint" class="addon-btn" title="Imprimer la feuille de route (PDF)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 6 2 18 2 18 9"></polyline>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="8"></rect>
+          </svg>
+        </button>
+        <button id="btnShare" class="addon-btn" title="Copier un lien court vers cet itinéraire">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="18" cy="5" r="3"></circle>
+            <circle cx="6" cy="12" r="3"></circle>
+            <circle cx="18" cy="19" r="3"></circle>
+            <line x1="8.6" y1="10.5" x2="15.4" y2="6.5"></line>
+            <line x1="8.6" y1="13.5" x2="15.4" y2="17.5"></line>
+          </svg>
+        </button>
+      </div>
+      <div id="shareResult" class="share-result" hidden>
+        <input id="shareUrl" type="text" readonly />
+        <div id="shareMsg" class="share-msg"></div>
+      </div>
     </div>
     </div>
   </div>
@@ -134,6 +184,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
-  <script src="app.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>
