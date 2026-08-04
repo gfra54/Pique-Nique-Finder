@@ -28,3 +28,8 @@
       Tagline retenue : « Trouvez le spot parfait pour votre pique-nique ».
       Alternatives possibles : « Toutes les aires de pique-nique de France » /
       « Posez la nappe au bon endroit » / « Où pique-niquer en France ? ».
+
+[ ] quand je filtre sur "abris" je ne vois aucun lieu
+
+[ ] il faut que les aires de jeu soit nommés "Aire de jeux de ..." du nom du lieu ou elle sont situées : nom du parc, ou au moins nom de la rue /home/renova/allweb/Pique-Nique-Finder/.tmp/Capture d'écran 2026-08-04 103013.png
+[ ] plusieurs table de picnic dans une meme zone ( 100m ) doivent etre fusionnées, avec une pin unique, au pluriel, située sur le centre de gravité de la forme délimitée par les tables /home/renova/allweb/Pique-Nique-Finder/.tmp/Capture d'écran 2026-08-04 103852.png 

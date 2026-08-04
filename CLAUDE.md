@@ -21,7 +21,14 @@ scripts in `tools/`).
 npm run dev        # nodemon: API + static + cron
 npm start          # node server.js
 npm run grab       # one-shot full grab of pique-nique.info into MongoDB (~20 min)
-npm run import     # one-shot import of OSM "pseudo-aires" (playgrounds + rest/service areas)
+npm run import     # one-shot import of OSM "pseudo-aires" (8 themes, see below)
+npm run import -- --liste             # …list every theme, its OSM tags and its filter
+npm run import -- picnic table banc   # …only these themes
+npm run photo-queue                   # drain the on-demand photo queue by hand, verbose
+npm run photo-queue -- --tout --batch=50
+npm run photos-s3 -- --verifier       # test the S3 config (write + public read + delete)
+npm run photos-s3                     # one-shot migration of local photos to S3
+npm run photos-s3 -- --supprimer      # …and delete the local file once the DB is updated
 npm run stations   # stations-service (prix-carburants.gouv.fr) + aires de repos/service (IGN BD TOPO)
 npm run stations -- --pop=A           # …motorway stations only
 npm run stations -- --aires           # …write only the IGN aires
@@ -30,7 +37,7 @@ npm run photos     # photos per lieu: street-level (Panoramax→Mapillary) + aer
 npm run photos -- --check             # test each provider's credentials
 npm run photos -- --all               # query every provider, keep every view
 npm run photos -- --lieu=999          # …for a single lieu
-npm run refresh-photos                # re-extract pique-nique.info photos (see below)
+npm run grab -- --pays=BE             # …only the 10 Belgian provinces
 npm run grab -- --lieu=999            # re-scrape ONE fiche (the full grab skips known ids)
 npm run migrate    # import a legacy data/ folder (lieux, coords, notes)
 ```
@@ -43,22 +50,30 @@ nvm's Node (`source ~/.nvm/nvm.sh`). Systemd/cron units must point at that binar
 server to test — `pm2 restart picnic` to pick up changes, then hit
 `http://localhost:8421`.
 
-**Scheduling.** Two things run on a schedule, and only two:
+**Scheduling.** Four things run on a schedule, and only four:
 - the **pique-nique.info grabber**, *in-process* via node-cron
   (`inc/grabber/cron.js`, `CRON_SCHEDULE`, default `0 4 * * *`) — it lives inside
   `server.js`, so it only runs while the server does;
+- the **photo queue**, also in-process (`inc/photos/worker.js`,
+  `PHOTO_QUEUE_CRON`, default every minute) — see the on-demand photos note below;
 - the **stations/aires import**, in the user's **system crontab** at 4:30 daily:
   `cd /home/renova/allweb/Pique-Nique-Finder && <nvm>/bin/node tools/import-stations.js >> logs/import-stations.log 2>&1`.
   The `cd` matters (dotenv reads `./.env`) and so does the absolute nvm node path
   (cron has no profile). `logs/` is gitignored via `*.log`; the file only grows —
-  add logrotate if it ever matters.
+  add logrotate if it ever matters;
+- the **OSM/Overpass import**, also in the system crontab, **weekly** on Sunday at
+  3:00 (`tools/import-osm.js >> logs/import-osm.log`). Weekly and not daily
+  because a full sweep is 137 Overpass cells and ~2 h wall-clock — most of it
+  spent backing off 429/504 from a free public service. It is deliberately *not*
+  in node-cron: two hours inside the web server process would compete with real
+  requests. Idempotent (upsert by `_id`), so a failed run is caught by the next.
 
-`npm run import` (OSM/Overpass), `npm run photos` and `npm run overrides` are
-**manual**, never scheduled.
+`npm run photos` and `npm run overrides` are **manual**, never scheduled.
 
 No build step, no test suite. JS deps for the frontend load from unpkg CDNs
 (Leaflet 1.9.4, leaflet.markercluster 1.5.3, Turf 6.5.0). Backend deps: express,
-mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
+mongodb, redis, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv,
+pdfkit, sharp.
 
 ## Architecture notes
 
@@ -66,12 +81,19 @@ mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
   failure, creates indexes). Collections: `lieux` (denormalized), `notes` (one
   doc per rating, source of truth), `departements` (grabber Phase-1 cache, 7-day
   TTL). No JSON-on-disk at runtime; `data/` only feeds `tools/migrate.js`.
-- **Equipment contract** — `inc/core/equipements.js` (`EQUIPEMENTS`, **10**
+- **Redis is optional** (`inc/core/redis.js`, `REDIS_URL`): it carries nothing but
+  the photo queue. `getRedis()` returns `null` when it's unreachable and refuses
+  to retry for 30 s, so an outage silently disables the queue instead of taking
+  the site down — the opposite of the Mongo policy (`process.exit(1)`). The
+  `client.on('error')` handler is **load-bearing**: without a listener node-redis
+  turns a connection error into an uncaught exception that kills the process.
+- **Equipment contract** — `inc/core/equipements.js` (`EQUIPEMENTS`, **11**
   keys + emoji, order matters) is shared by the grabber, the normalizer, and the
   frontend (via `GET /api/equipements`). `Logo Pinterest` is excluded from
-  `equipementsActifs`; the 10 keys are forced onto every lieu. The first 9 come
+  `equipementsActifs`; the 11 keys are forced onto every lieu. The first 9 come
   from the PHP prototype and stay frozen in that order; `Carburant` (⛽) was
-  appended by the stations import. **New keys append at the end** — the order
+  appended by the stations import, `Abri` (🛖) by the OSM shelter theme.
+  **New keys append at the end** — the order
   drives the toolbar, and docs already in Mongo simply lack the key until
   rewritten (harmless: a lieu without it in `equipementsActifs` never matches
   the filter, no migration needed).
@@ -99,11 +121,25 @@ mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
   creates markers, and adds only new ones to the cluster (no full rebuild on pan);
   `updateMarkers()` is the full rebuild, reserved for filter changes. `lastOsmBbox`
   skips refetching a contained view. Below zoom 11 only pique-nique pins show.
-- **Pin colors & popup by source**: `isPseudoLieu(l)` (any source other than
+  Clustering stops at `NO_CLUSTER_ZOOM` (10, `disableClusteringAtZoom`): from
+  there every pin is drawn individually. Note the two thresholds don't coincide
+  — at zoom 10 the pique-nique pins are already unclustered while the lazy
+  sources haven't loaded yet.
+- **Pins & popup by source**: `isPseudoLieu(l)` (any source other than
   `pique-nique.info`, or an id prefixed `osm:`/`fuel:`/`ign:`) drives both, via
-  `iconFor()`. pique-nique.info → **green** pin (`PICNIC_ICON`, a coloured
-  divIcon), stations-service → **amber** (`FUEL_ICON`), every other pseudo-aire
-  → default **blue** Leaflet pin. Pseudo-aire popups show a provenance badge
+  `iconFor()`. pique-nique.info → `PICNIC_ICON` (`marker-picnic.png`); every
+  other source is keyed by `kind` in `KIND_ICONS` — `station-service` →
+  `pin-station.png`, `aire-de-jeux` → `pin-parc.png`, `aire-de-repos` →
+  `pin-repos.png`; anything with no entry falls back to the default **blue**
+  Leaflet pin. All of them go through `makeImagePin()`, which assumes the shared
+  gabarit of `public/icons/pin-*.png`: **102×150 with ~8 px of transparent
+  padding below the tip**, hence `iconSize [27,40]` but `iconAnchor [13.5,38]` —
+  anchoring at 40 would float every pin two pixels above its coordinate. A new
+  PNG must match that gabarit or carry its own size. `makePinIcon()` (coloured
+  SVG teardrop) survives only for route étapes, the one pin that must carry a
+  number. Adding a drawn pin = drop a PNG in `public/icons` + one line in
+  `KIND_ICONS`.
+  Pseudo-aire popups show a provenance badge
   (`PSEUDO_META[kind].label` + `LAZY_SOURCES[source]`) and omit the rating block
   (no notes); pique-nique.info popups link to `AireDetail.php` and keep ratings.
   Only OSM has a per-object public page (`openstreetmap.org/<type>/<id>`) —
@@ -118,12 +154,18 @@ mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
 - **Duplicate pins across sources** (`DUP_RULES` in `public/app.js`): imports
   overlap — an OSM playground often *is* an aire already described by
   pique-nique.info, an OSM rest area *is* an emprise the IGN has named. A lieu
-  whose `kind` has a rule is hidden when a lieu of the rule's reference source
-  sits within its radius (aire-de-jeux → pique-nique.info @100 m; aire-de-repos /
-  aire-de-service → ign-bdtopo @300 m — a polygon centroid is coarser than a
-  point). Hidden = `dupPicnic`, read by `passesFilters()` (**after** the `isVia`
+  whose `kind` has a rule is hidden when a lieu of **any** of the rule's
+  reference names sits within its radius. A reference name is either a source
+  (`pique-nique.info`, `ign-bdtopo`) or a kind (`kind:aire-de-pique-nique`) —
+  the kind form exists because the OSM themes overlap *each other*: a picnic
+  table, a bbq or a shelter almost always sits inside a `tourism=picnic_site`
+  that already describes it. Radii: 100 m against pique-nique.info /
+  picnic_site, 300 m for aire-de-repos / aire-de-service against ign-bdtopo (a
+  polygon centroid is coarser than a point). Hidden = `dupPicnic`, read by
+  `passesFilters()` (**after** the `isVia`
   bypass, so an étape stays visible) and by `localSearch()`. The reference index
-  is a ~1.1 km hash grid (`refGrid`, 3×3 neighbourhood); `addLieux()` indexes the
+  is a ~1.1 km hash grid (`refGrid`, 3×3 neighbourhood, keyed by reference name);
+  `addLieux()` indexes the
   references of a batch **before** testing that batch's OSM lieux, since a bbox
   response is ordered by Mongo, not by source. Nothing is deleted — the doc stays
   reachable via `GET /api/lieux/:id`.
@@ -190,31 +232,52 @@ mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
   "Equipements"). A failed fetch returns `null` → the lieu is skipped, never
   partially written. Throttled 200 ms between detail fetches.
 - **Grab flow** (`inc/grabber/index.js`, `runGrab`, in-process lock `isGrabbing`):
-  *Phase 1* collects ids per department (`collectIds`, 7-day Mongo cache in
-  `departements`, returns `{ids, source}` where source ∈ cache/fetched/fallback).
+  *Phase 1* collects ids per **zone** (`getZones`/`collectIds`, 7-day Mongo cache
+  in `departements`, returns `{ids, source}` where source ∈ cache/fetched/fallback).
   *Phase 2* is **incremental** — a lieu already present in `lieux` is skipped
   (existence = skip), unknown ids are scraped + upserted. Returns
   `{discovered, inserted, skipped, failed}`. `runGrab({verbose})` logs one line per
-  department and per lieu; `tools/grab.js` (`npm run grab`) passes `verbose:true`,
+  zone and per lieu; `tools/grab.js` (`npm run grab`) passes `verbose:true`,
   while cron/boot/admin stay quiet. Because Phase 2 skips existing lieux, editing a
   lieu already in the DB requires the overrides script, not a re-grab.
+- **France + Belgium** (`inc/grabber/departements.js`, `PAYS`): a zone is a
+  French department (01..95, 2A/2B, 971..976) or a Belgian province (**400..409**,
+  no Brussels-Capital). Belgium is listed under `/BE/AireRecherche.php?departement=`
+  but its **fiches are served by the root** — `/BE/AireDetail.php?lieu=5067`
+  returns an empty shell while `/AireDetail.php?lieu=5067` returns the real page,
+  so Phase 2 and `scrape.js` are untouched. Lieu ids share one global namespace
+  (no FR/BE collision). Zone cache keys are prefixed only for non-FR countries
+  (`BE-400`), so the existing `departements` entries stay valid. Each lieu carries
+  `pays` ('FR'|'BE'), set by Phase 1 — the fiche itself never says which country
+  it is in — and absent from OSM/station imports. `runGrab({pays})` /
+  `npm run grab -- --pays=BE` restricts the sweep. 56 Belgian aires at first
+  import, 7 of them with `valid:false` because the *source* publishes no
+  coordinates for them (same gap as the 33 French ones — not a scraper bug).
 - **OSM pseudo-aires import** (`inc/grabber/overpass.js` + `tools/import-osm.js`,
-  `npm run import`): loads three OSM themes via the **Overpass API** — playgrounds
-  (`leisure=playground` → `kind:'aire-de-jeux'`), rest areas (`highway=rest_area`
-  → `aire-de-repos`), service areas (`highway=services` → `aire-de-service`). These
-  are **not** from pique-nique.info: `source:'openstreetmap'`, `_id` prefixed
+  `npm run import`): loads OSM themes via the **Overpass API**. These are **not**
+  from pique-nique.info: `source:'openstreetmap'`, `_id` prefixed
   `osm:<n|w|r><id>` (no collision with numeric ids), `noteAvg/noteCount` never set.
-  OSM tags are mapped onto the equipment contract via
-  `equipementsFromTags` (per-theme base set + tag enrichment) so pseudo-aires obey
-  the **thematic filter** natively (a playground only shows under the "Aire de
-  jeux" filter, etc.). The territory is swept as a **bbox grid** (`franceCells`,
+  Ten themes are declared in `KINDS`, each pairing an Overpass `filter` with an
+  equivalent JS `match` (one query returns every theme mixed, so each element has
+  to be re-attributed) and a `base` equipment set — **`base` is the link between
+  an OSM tag and the frontend filter**, on top of which `equipementsFromTags`
+  enriches from the element's own tags (`bbq=yes`, `toilets=yes`, `shelter=yes`,
+  `fireplace=yes`…). Themes: `leisure=playground`, `highway=rest_area`,
+  `highway=services`, `tourism=picnic_site`, `leisure=picnic_table`,
+  `amenity=bbq`, `leisure=firepit`, `amenity=shelter`, plus `amenity=bench` and
+  `amenity=drinking_water`. `amenity=shelter` **excludes
+  `shelter_type=public_transport`**, else the import is mostly bus stops
+  (111 314 shelters in France, a majority of them abribus).
+  `DEFAUT` (the 8 first) is what a bare `npm run import` sweeps: a bench or a
+  drinking fountain is not a place to picnic, and `amenity=bench` is so large
+  that Overpass times out merely **counting** it. Both stay importable by name
+  (`npm run import -- banc eau`); `--liste` prints the table.
+  The territory is swept as a **bbox grid** (`franceCells`,
   metropole + Corsica + DROM; raw bbox, so border countries spill in — accepted);
   each cell POSTs all requested themes in one query with a fallback endpoint +
   retries; `out center tags` yields a point even for ways/relations. Idempotent
-  upsert by `_id` (re-run to refresh), throttled 1.5 s/cell. Reuses `normalizeLieu`
-  then overrides `source`/`kind`. CLI subset: `npm run import -- jeux repos service`.
-  **Not scheduled** — this one is run by hand (a full sweep is ~450 Overpass
-  cells at 1.5 s throttle, and OSM moves slowly).
+  upsert by `_id` (re-run to refresh), throttled 1.5 s/cell.
+  **Weekly** in the system crontab (Sunday 3:00) — see *Scheduling* above.
 - **Stations-service & aires d'autoroute** (`inc/grabber/carburants.js` +
   `inc/grabber/bdtopo.js` + `tools/import-stations.js`, `npm run stations`) —
   the **only scheduled import** (daily crontab at 4:30, see below). Two official
@@ -270,13 +333,71 @@ mongodb, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv.
   gets its aerial view, and `photoStreetMiss` only records the *street-level*
   miss. `--check` probes every source, `--sans-aerien`/`--zoom-aerien` tune the
   satellite view.
+- **Photos on demand** (`inc/photos/*` + `routes/photos.js`): opening a lieu's
+  popup fires `POST /api/lieux/:id/photos` (`signalPhotoNeed`, once per id per
+  session); the server pushes the id into a Redis **SET** (`picnic:photos:queue`)
+  and `inc/photos/worker.js` drains it every minute, `PHOTO_QUEUE_BATCH` lieux at
+  a time. A set, not a list: ten clicks on the same pin are one job, and `SPOP`
+  removes ids as it hands them out, so overlapping runs never collide — that *is*
+  the purge. **The route filters, not the worker**: an id is only queued when the
+  lieu exists and has neither `photoStreet` nor `photoStreetMiss`, so the public
+  endpoint can't fill Redis with no-ops (`MAX_QUEUE` 1000 caps it anyway). This
+  exists because ~120 000 lieux have never been photographed and a full
+  `npm run photos` over them is unrealistic — only what someone actually opened
+  gets fetched. The per-lieu work lives in `inc/streetlevel/fetch.js`
+  (`fetchPhotosForLieu`), shared verbatim with the CLI so both write the same
+  document. `routes/photos.js` mounts on `/lieux` and **must be registered before
+  `lieux`** in `server.js`, else its `GET /photos-queue` is swallowed by
+  `lieux`'s `GET /:id`.
+- **Photo storage** (`inc/photos/storage.js`): **one single write point** for
+  every photo in the project — `putPhoto(id, provider, buffer)` returns
+  `{url, storage}`, and nothing else in the codebase knows where the bytes
+  landed. Two modes, chosen by configuration alone: S3-compatible object storage
+  when `S3_ENDPOINT` + `S3_BUCKET` + both keys are set, else
+  `public/photos/street`. **S3 is optional on purpose** — the app must run on a
+  machine with no object storage, and both modes return the same
+  `/photos/street/…` URL, so they coexist during a migration. The SDK is
+  imported lazily, so an unconfigured install never loads it. `checkStorage()` (`npm run photos-s3 -- --verifier`) writes,
+  **re-reads over public HTTP**, then deletes: the common failure is not
+  authentication but a private bucket, where the upload succeeds and the image
+  never displays.
+- **The URL in Mongo is always `/photos/street/<file>`**, never a bucket URL —
+  `storage` ('s3'|'local'|'absent') is what records where the bytes are. That
+  path is served by **`inc/photos/proxy.js`**, mounted in `server.js` **before
+  `express.static`** (a leftover local file would otherwise shadow the bucket).
+  It relays the bytes with `GetObjectCommand` — a real proxy, not a 302: the
+  bucket name never reaches the browser, and the bucket may stay private. Cache
+  headers are one year `immutable`, repeated in `CDN-Cache-Control` and
+  `Cloudflare-CDN-Cache-Control` (Cloudflare reads those first, and `.jpg` is
+  cached by default), and `If-None-Match` is forwarded to S3 so a 304 costs no
+  bytes. The filename is validated against `/^[A-Za-z0-9._-]+\.(jpg|…)$/` — one
+  filename, never a path, which blocks both directory traversal and reading an
+  arbitrary key. Unknown object or no S3 → `next()`, so the static handler still
+  answers. **Why the proxy rather than storing bucket URLs**: the rows in `lieux`
+  stay independent of the host — changing bucket, region, or going back to local
+  disk no longer means rewriting 42 000 documents.
+- **Migrating photos to S3** (`tools/migrate-photos-s3.js`, `npm run photos-s3`):
+  uploads every view whose `storage` is not yet `'s3'`, then marks it.
+  **Resumability comes from the Mongo update itself** — a migrated view drops out
+  of the filter, so a re-run never redoes finished work and an interruption costs
+  at most one lieu's uploads (same key, same bytes, the overwrite is idempotent).
+  A lieu is written to Mongo only once *all* its views are done, never
+  half-migrated. Local files are **kept** unless `--supprimer`, so a bad result
+  is recoverable. A view whose local file has vanished is marked
+  `storage:'absent'` rather than gaining a dangling S3 reference — and so that it
+  stops being re-selected on every run. The script also repairs absolute bucket
+  URLs left by its own first version (before the proxy existed), rewriting them
+  to `/photos/street/…` without re-uploading. Done once for real: **42 779 lieux,
+  61 414 views, 7.52 GB in 22 min**, then `public/photos/street` was emptied
+  after a name-by-name diff against the bucket showed 0 local file missing.
 - **One photo per fiche** (`inc/grabber/scrape.js`): a pique-nique.info detail
   page also shows thumbnails of *neighbouring* aires ("Aires à proximité"). Those
   are wrapped in `<a>`, the aire's own photo is not — that structural test is the
   discriminator (the `alt` differs only by capitalisation, far too fragile). The
-  scraper keeps at most one photo. `npm run refresh-photos` replays the
-  extraction over fiches already stored, which the incremental grab never
-  revisits, and `npm run grab -- --lieu=<id>` force-rewrites a single fiche.
+  scraper keeps at most one photo. A one-shot `tools/refresh-photos.js` replayed
+  the extraction over the fiches stored by the buggy version; it was deleted once
+  the base was clean (0 fiche left with more than one photo). To re-scrape a
+  single fiche the incremental grab would skip: `npm run grab -- --lieu=<id>`.
 - **Route sheet PDF** (`inc/print/*` + `routes/print.js`): the 🖨 button POSTs to
   `/api/print/itineraire` and **downloads a real PDF** (pdfkit), rendered
   server-side because the sheet needs the actual basemap. `staticmap.js` does the
