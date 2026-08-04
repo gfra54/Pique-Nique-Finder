@@ -21,7 +21,12 @@ scripts in `tools/`).
 npm run dev        # nodemon: API + static + cron
 npm start          # node server.js
 npm run grab       # one-shot full grab of pique-nique.info into MongoDB (~20 min)
-npm run import     # one-shot import of OSM "pseudo-aires" (8 themes, see below)
+npm run import-pbf                    # OSM import from Geofabrik extracts (multi-country)
+npm run import-pbf -- --pays=CH       # …one country
+npm run pays                          # recompute `pays` on lieux already in the DB
+node tools/mesure-osm-pays.js         # OSM volumes + naming rate per country (taginfo)
+node tools/build-frontieres.js        # rebuild inc/geo/frontieres.json (one-shot)
+npm run import     # one-shot import of OSM "pseudo-aires" via Overpass (8 themes)
 npm run import -- --liste             # …list every theme, its OSM tags and its filter
 npm run import -- picnic table banc   # …only these themes
 npm run photo-queue                   # drain the on-demand photo queue by hand, verbose
@@ -253,6 +258,41 @@ pdfkit, sharp.
   `npm run grab -- --pays=BE` restricts the sweep. 56 Belgian aires at first
   import, 7 of them with `valid:false` because the *source* publishes no
   coordinates for them (same gap as the 33 French ones — not a scraper bug).
+- **Country of a lieu** (`inc/geo/pays.js` + `inc/geo/frontieres.json`): `pays`
+  (ISO 3166-1 alpha-2) is computed by **point-in-polygon on the coordinates** in
+  `normalizeLieu`, never from the import zone — grids and extracts overlap at
+  borders, so a zone-derived country would depend on the order of runs. The
+  boundaries are Natural Earth 1:10m, simplified by `tools/build-frontieres.js`
+  with a tolerance **proportional to each ring's extent**: a flat 0.01° cut
+  Réunion down to 23 points and put Saint-Pierre "outside France". They live in
+  `inc/geo/` and **not** in `data/`, which is gitignored while the code depends
+  on the file at runtime. A **coastal fallback** attaches a point not inside any
+  polygon to the nearest border within 12 km: Ajaccio, Saint-Pierre and
+  Mamoudzou are at sea in the raw Natural Earth data — that is the source's
+  coastline, not the simplification. `npm run pays` recomputes the field on
+  lieux already stored; it revealed that only **43 %** of the base was actually
+  in France (98 556 objects in Germany, 38 461 in Switzerland…), the bbox sweep
+  having spilled massively across borders.
+- **OSM import from extracts** (`inc/grabber/pbf.js` + `tools/import-osm-pbf.js`,
+  `npm run import-pbf`): downloads the Geofabrik `.osm.pbf` per country,
+  `osmium tags-filter` on the themes, `osmium export -f geojsonseq`, then upserts.
+  **~1 min per country** against ~2 h for France alone via Overpass. Overpass
+  stays for targeted refreshes — this adds a path, it doesn't remove one, and
+  the two produce **identical documents** (verified: 4000/4000 Swiss lieux
+  unchanged on nom/kind/lat/lon/equipementsActifs after re-import).
+  Three traps, all of which cost real objects:
+  * `--geometry-types=point,polygon` is mandatory — by default osmium emits every
+    closed way **twice**, as linestring then polygon;
+  * `--add-unique-id=type_id` numbers polygons with **area** ids (`a8772666`),
+    not `w`/`r`. Undecoded, 40 % of objects vanish silently. libosmium's rule:
+    area = way×2, or relation×2+1 (verified against the OSM API);
+  * geojsonseq (RFC 8142) prefixes each record with an **RS byte** (0x1e) —
+    `JSON.parse` fails on the first line without stripping it.
+  Ways/relations are reduced to their **bbox centre**, which is what Overpass
+  `out center` computes — an area centroid would move every existing pin.
+  Strictly **sequential by design**: the six extracts weigh 14.8 GB for ~9 GB
+  free; download, filter, write, delete, next country. `osmium-tool` is a
+  **system** dependency (`apt install osmium-tool`), not an npm module.
 - **OSM pseudo-aires import** (`inc/grabber/overpass.js` + `tools/import-osm.js`,
   `npm run import`): loads OSM themes via the **Overpass API**. These are **not**
   from pique-nique.info: `source:'openstreetmap'`, `_id` prefixed

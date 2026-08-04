@@ -1,4 +1,5 @@
 import { EQ_KEYS, EQ_EXCLUDE } from '../core/equipements.js';
+import { paysDe } from '../geo/pays.js';
 
 /**
  * Parse une coordonnée scrapée (chaîne, éventuellement à virgule décimale) en
@@ -68,9 +69,12 @@ export function normalizeLieu(raw, override = null) {
       ovLat !== null && ovLon !== null ? { latitude: ovLat, longitude: ovLon } : null,
     valid,
     source: 'pique-nique.info',
-    // Pays d'origine, renseigné par la Phase 1 du grabber ('FR', 'BE'). Absent
-    // des imports OSM/stations, qui ne couvrent que la France.
-    ...(raw.pays ? { pays: raw.pays } : {}),
+    // Pays déduit des COORDONNÉES (ISO 3166-1 alpha-2), pas de la provenance du
+    // flux : les grilles d'import débordent largement chez les voisins, et un
+    // pays déduit de la cellule dépendrait de l'ordre des exécutions. Quand les
+    // coordonnées sont inexploitables, on retombe sur ce que l'appelant sait
+    // (la zone de la phase 1 du grabber) — c'est tout ce qui reste.
+    pays: (valid ? paysDe(latitude, longitude) : null) ?? raw.pays ?? null,
     scrapedAt: raw.scrapedAt ? new Date(raw.scrapedAt) : now,
     updatedAt: now,
   };
