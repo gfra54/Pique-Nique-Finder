@@ -15,12 +15,14 @@
     "stations": "node tools/import-stations.js",
     "overrides": "node tools/apply-overrides.js",
     "photos": "node tools/fetch-photos.js",
-    "refresh-photos": "node tools/refresh-photos.js",
+    "photo-queue": "node tools/photo-queue.js",
+    "photos-s3": "node tools/migrate-photos-s3.js",
     "migrate": "node tools/migrate.js"
   },
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1102.0",
     "cheerio": "^1.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
@@ -30,6 +32,7 @@
     "mongodb": "^6.12.0",
     "node-cron": "^3.0.3",
     "pdfkit": "^0.19.1",
+    "redis": "^6.2.0",
     "sharp": "^0.35.3"
   },
   "devDependencies": {

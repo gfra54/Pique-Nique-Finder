@@ -39,17 +39,14 @@
 //   npm run photos -- --force              # ignore l'état précédent
 //   npm run photos -- --retry-echecs       # rejoue seulement les échecs mémorisés
 //   npm run photos -- --dry-run            # n'écrit ni fichier ni base
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { connect, close, lieuxCol } from '../db.js';
 import { sleep } from '../inc/core/http.js';
-import { streetView, streetViewAll, resolveChain, PROVIDERS } from '../inc/streetlevel/index.js';
+import { resolveChain, PROVIDERS } from '../inc/streetlevel/index.js';
 import { fetchAerial, MAX_ZOOM } from '../inc/streetlevel/aerial.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = path.join(__dirname, '..', 'public', 'photos', 'street');
-const PUBLIC_PREFIX = '/photos/street';
+// Le travail par lieu est partagé avec le worker de la file Redis
+// (inc/photos/worker.js), pour que les deux écrivent rigoureusement la même
+// chose en base.
+import { fetchPhotosForLieu, PHOTO_FIELDS } from '../inc/streetlevel/fetch.js';
 
 /* ------------------------------- Options -------------------------------- */
 function parseArgs(argv) {
@@ -120,10 +117,6 @@ function buildQuery(o) {
   return q;
 }
 
-/** `osm:n123` → `osm-n123` : un id utilisable tel quel dans un nom de fichier/URL. */
-const safeName = (id) => String(id).replace(/[^A-Za-z0-9._-]/g, '-');
-const fileFor = (id, provider) => `${safeName(id)}-${provider}.jpg`;
-
 /**
  * Vérifie la configuration de chaque fournisseur sur un point volontairement
  * bien couvert (place de l'Hôtel-de-Ville, Paris) : dit lequel répond, lequel
@@ -178,9 +171,7 @@ async function main() {
 
   await connect();
   const query = buildQuery(o);
-  let cursor = lieuxCol().find(query, {
-    projection: { nom: 1, latitude: 1, longitude: 1, source: 1, photos: 1 },
-  });
+  let cursor = lieuxCol().find(query, { projection: PHOTO_FIELDS });
   if (o.limit) cursor = cursor.limit(o.limit);
   const docs = await cursor.toArray();
 
@@ -199,8 +190,6 @@ async function main() {
   if (inactifs.length) console.log(`   (non configuré(s), ignoré(s) : ${inactifs.join(', ')})`);
   if (!docs.length) { await close(); process.exit(0); }
 
-  if (!o.dryRun) await fs.mkdir(OUT_DIR, { recursive: true });
-
   const started = Date.now();
   const stats = { ok: 0, vide: 0, erreur: 0, nonStocke: 0 };
   const perProvider = {};
@@ -211,91 +200,38 @@ async function main() {
     const d = docs[i];
     const prefix = `   [${String(i + 1).padStart(width)}/${docs.length}] #${d._id} ${(d.nom || '').slice(0, 38)}`;
 
-    const opts = {
-      chain: o.providers || undefined,
-      radius: o.radius,
-      maxOffAxis: o.maxOffAxis,
-    };
     // `--all` : on interroge TOUS les fournisseurs et on garde chaque vue,
     // au lieu de s'arrêter au premier qui répond.
-    let hits = [];
-    try {
-      hits = o.all
-        ? await streetViewAll(d.latitude, d.longitude, opts)
-        : [await streetView(d.latitude, d.longitude, opts)].filter(Boolean);
-      consecutiveErrors = 0;
-    } catch (err) {
-      // streetView avale déjà les erreurs par fournisseur : un throw ici est
-      // anormal (bug, mémoire…) → on compte et on continue.
+    const res = await fetchPhotosForLieu(d, {
+      providers: o.providers || undefined,
+      radius: o.radius,
+      maxOffAxis: o.maxOffAxis,
+      all: o.all,
+      sansAerien: o.sansAerien,
+      zoomAerien: o.zoomAerien,
+      dryRun: o.dryRun,
+    });
+    const hits = res.hits;
+
+    if (res.error) {
       stats.erreur++;
       consecutiveErrors++;
-      console.log(`${prefix} ✗ erreur: ${err.message}`);
+      console.log(`${prefix} ✗ erreur: ${res.error.message}`);
+    } else {
+      consecutiveErrors = 0;
     }
-    if (!hits.length) stats.vide++;   // aucune vue « niveau rue » (l'aérien reste)
-
-    // Vue aérienne : TOUJOURS récupérée, en plus des vues niveau rue. Elle
-    // arrive en dernier (la vue au sol reste la photo principale) — sauf si
-    // c'est la seule, auquel cas elle devient la principale.
-    if (!o.sansAerien) {
-      try {
-        const aerial = await fetchAerial(d.latitude, d.longitude, { zoom: o.zoomAerien });
-        if (aerial) hits.push(aerial);
-      } catch (err) {
-        console.log(`${prefix} ⚠ vue aérienne indisponible : ${err.message}`);
-      }
-    }
+    if (!res.streetCount) stats.vide++;   // aucune vue « niveau rue » (l'aérien reste)
+    if (res.aerialError) console.log(`${prefix} ⚠ vue aérienne indisponible : ${res.aerialError.message}`);
 
     if (!hits.length) {
       console.log(`${prefix} · aucune image`);
-      if (!o.dryRun) {
-        await lieuxCol().updateOne(
-          { _id: d._id },
-          { $set: { photoStreetMiss: { at: new Date(), radius: o.radius } } },
-        );
-      }
       // Backoff si le réseau/les fournisseurs déraillent en série.
       await sleep(o.throttle + (consecutiveErrors > 3 ? 5000 : 0));
       continue;
     }
 
-    const entries = [];
-    for (const h of hits) {
-      perProvider[h.provider] = (perProvider[h.provider] || 0) + 1;
-
-      // Licence : seules les sources ouvertes sont écrites sur disque.
-      let url = null;
-      if (h.storable) {
-        const file = fileFor(d._id, h.provider);
-        if (!o.dryRun) await fs.writeFile(path.join(OUT_DIR, file), h.image);
-        url = `${PUBLIC_PREFIX}/${file}`;
-      } else {
-        stats.nonStocke++;
-      }
-
-      entries.push({
-        url,
-        provider: h.provider,
-        providerId: String(h.id),
-        heading: h.heading,
-        distance: h.distance ?? null,
-        camera: { lat: h.lat, lon: h.lng },
-        date: h.date || null,
-        license: h.license || null,
-        attribution: h.attribution,
-        storable: !!h.storable,
-        bytes: h.image.length,
-        ...(h.zoom ? { zoom: h.zoom, metersPerPixel: h.metersPerPixel } : {}),
-        fetchedAt: new Date(),
-      });
-    }
-
-    if (!o.dryRun) {
-      // `photoStreet` = la vue principale (compat) ; `photosStreet` = toutes.
-      await lieuxCol().updateOne(
-        { _id: d._id },
-        { $set: { photoStreet: entries[0], photosStreet: entries }, $unset: { photoStreetMiss: '' } },
-      );
-    }
+    for (const h of hits) perProvider[h.provider] = (perProvider[h.provider] || 0) + 1;
+    stats.nonStocke += res.entries.filter((e) => !e.storable).length;
     stats.ok++;
     console.log(
       `${prefix} ✅ ` + hits.map((h) => `${h.provider}` +
