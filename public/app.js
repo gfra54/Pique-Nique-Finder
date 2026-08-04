@@ -152,9 +152,15 @@ function switchBaseLayer(name) {
   toggleLayerMenu(false);
 }
 
+// À partir de ce zoom, plus aucun regroupement : chaque lieu a son épingle.
+const NO_CLUSTER_ZOOM = 10;
+
 const clusterGroup = L.markerClusterGroup({
   chunkedLoading: true,
   showCoverageOnHover: false,
+  // Au-delà de NO_CLUSTER_ZOOM on est assez près pour que les épingles ne se
+  // marchent plus dessus : markercluster les affiche toutes individuellement.
+  disableClusteringAtZoom: NO_CLUSTER_ZOOM,
   // Un groupe s'affiche comme une pin classique (pas de rond avec le nombre).
   // Le clic zoome dessus (comportement markercluster) et le zoom déclusterise :
   // on découvre de plus en plus de lieux au fur et à mesure.
@@ -473,6 +479,13 @@ const PSEUDO_META = {
   'aire-de-repos': { label: '🅿️ Aire de repos' },
   'aire-de-service': { label: '🛣️ Aire de service' },
   'station-service': { label: '⛽ Station-service' },
+  'aire-de-pique-nique': { label: '🧺 Aire de pique-nique' },
+  'table-de-pique-nique': { label: '🪑 Table de pique-nique' },
+  barbecue: { label: '🔥 Barbecue' },
+  foyer: { label: '🔥 Foyer' },
+  abri: { label: '🛖 Abri' },
+  banc: { label: '🪑 Banc' },
+  'point-eau': { label: '🚰 Point d\'eau' },
 };
 
 // Provenances chargées à la demande (par bbox), par opposition aux aires
@@ -509,11 +522,34 @@ function makePinIcon(color, label) {
   });
 }
 
-// Pin verte réutilisée par toutes les aires pique-nique.info.
-const PICNIC_ICON = makePinIcon('#2e9e4f');
-// Pin ambre des stations-service : au milieu des aires (pins bleues), le point
-// « carburant » doit se repérer d'un coup d'œil sur un trajet.
-const FUEL_ICON = makePinIcon('#d97706');
+/**
+ * Épingle dessinée du dossier `public/icons`. Les PNG du jeu partagent le même
+ * gabarit — 102×150 avec ~8 px transparents sous la pointe — d'où une taille et
+ * un ancrage communs : réduits à 27×40, la pointe tombe à 38 px, pas à 40, sinon
+ * chaque épingle flotterait deux pixels au-dessus de sa coordonnée.
+ */
+function makeImagePin(file) {
+  return L.icon({
+    iconUrl: `/icons/${file}`,
+    className: 'picnic-pin',
+    iconSize: [27, 40],
+    iconAnchor: [13.5, 38],
+    popupAnchor: [0, -34],
+  });
+}
+
+// Épingle de pique-nique.info : la table dessinée dedans dit la nature du lieu
+// mieux qu'une couleur. Les étapes gardent la goutte SVG (`makePinIcon`), seule
+// à savoir porter un numéro.
+const PICNIC_ICON = makeImagePin('marker-picnic.png');
+
+// Épingles par type de lieu : une station-service, une aire de jeux ou une aire
+// de repos se reconnaissent au pictogramme, sans ouvrir la popup.
+const KIND_ICONS = {
+  'station-service': makeImagePin('pin-station.png'),
+  'aire-de-jeux': makeImagePin('pin-parc.png'),
+  'aire-de-repos': makeImagePin('pin-repos.png'),
+};
 
 // Repères des extrémités du trajet : rond blanc au départ, drapeau à damier à
 // l'arrivée (le mât est planté sur le point, le damier flotte à côté).
@@ -560,10 +596,12 @@ const isOsmLieu = (l) => l.source === 'openstreetmap' || String(l.id).startsWith
 // prix-carburants, aires IGN) : pas de notes, pas de fiche pique-nique.info.
 const isPseudoLieu = (l) =>
   (!!l.source && l.source !== 'pique-nique.info') || /^(osm|fuel|ign):/.test(String(l.id));
-const isStation = (l) => l.kind === 'station-service';
 
-/** Icône du pin selon la provenance : verte, ambre (carburant) ou bleue. */
-const iconFor = (l) => (isPseudoLieu(l) ? (isStation(l) ? FUEL_ICON : null) : PICNIC_ICON);
+/**
+ * Icône du pin : épingle pique-nique.info, épingle dessinée du `kind` (station,
+ * aire de jeux), sinon `null` = pin bleue Leaflet par défaut.
+ */
+const iconFor = (l) => (isPseudoLieu(l) ? (KIND_ICONS[l.kind] || null) : PICNIC_ICON);
 
 /* --- Doublons : un import OSM qui redit un lieu déjà décrit ailleurs ----- */
 // OSM recoupe largement les sources de référence : une aire de jeux tombe
@@ -575,22 +613,43 @@ const iconFor = (l) => (isPseudoLieu(l) ? (isStation(l) ? FUEL_ICON : null) : PI
 // Chaque thématique a son rayon : un point d'aire de jeux est précis, le
 // centroïde d'une emprise d'aire d'autoroute peut tomber à 200 m du point OSM.
 // Grille de ~1,1 km, voisinage 3×3 → aucun balayage des ~6 000 références.
+// Une référence se désigne soit par sa provenance ('pique-nique.info',
+// 'ign-bdtopo'), soit par un `kind` ('kind:aire-de-pique-nique') — nécessaire
+// depuis que les imports OSM se recoupent entre eux : une table, un barbecue ou
+// un abri tombent presque toujours DANS une `tourism=picnic_site`, qui les décrit
+// déjà. `ref` accepte donc une liste ; une seule correspondance suffit à masquer.
 const DUP_CELL = 0.01;
+const PICNIC_REFS = ['pique-nique.info', 'kind:aire-de-pique-nique'];
 const DUP_RULES = {
-  'aire-de-jeux': { ref: 'pique-nique.info', radius: 100 },
-  'aire-de-repos': { ref: 'ign-bdtopo', radius: 300 },
-  'aire-de-service': { ref: 'ign-bdtopo', radius: 300 },
+  'aire-de-jeux': { ref: ['pique-nique.info'], radius: 100 },
+  'aire-de-repos': { ref: ['ign-bdtopo'], radius: 300 },
+  'aire-de-service': { ref: ['ign-bdtopo'], radius: 300 },
+  'aire-de-pique-nique': { ref: ['pique-nique.info'], radius: 100 },
+  'table-de-pique-nique': { ref: PICNIC_REFS, radius: 100 },
+  barbecue: { ref: PICNIC_REFS, radius: 100 },
+  foyer: { ref: PICNIC_REFS, radius: 100 },
+  abri: { ref: PICNIC_REFS, radius: 100 },
+  banc: { ref: PICNIC_REFS, radius: 100 },
+  'point-eau': { ref: PICNIC_REFS, radius: 100 },
 };
+// Noms de référence réellement utilisés : inutile d'indexer le reste.
+const REF_NAMES = new Set(Object.values(DUP_RULES).flatMap((r) => r.ref));
 const refGrid = new Map();         // "ref|i:j" → [lieux de référence]
 
 const gridKey = (ref, lat, lon) =>
   `${ref}|${Math.floor(lat / DUP_CELL)}:${Math.floor(lon / DUP_CELL)}`;
 
+/** Sous quels noms de référence ce lieu doit-il être indexé (0, 1 ou 2) ? */
+const refNamesOf = (l) =>
+  [l.source || 'pique-nique.info', `kind:${l.kind}`].filter((n) => REF_NAMES.has(n));
+
 function indexRefLieu(l) {
   if (typeof l.lat !== 'number' || typeof l.lon !== 'number') return;
-  const k = gridKey(l.source || 'pique-nique.info', l.lat, l.lon);
-  const cell = refGrid.get(k);
-  if (cell) cell.push(l); else refGrid.set(k, [l]);
+  for (const name of refNamesOf(l)) {
+    const k = gridKey(name, l.lat, l.lon);
+    const cell = refGrid.get(k);
+    if (cell) cell.push(l); else refGrid.set(k, [l]);
+  }
 }
 
 /** Distance approchée en mètres (équirectangulaire) — largement assez fine ici. */
@@ -615,25 +674,24 @@ function nearRefLieu(ref, lat, lon, radius) {
   return false;
 }
 
-/** Une provenance fait-elle référence pour au moins une thématique ? */
-const isRefSource = (l) =>
-  Object.values(DUP_RULES).some((r) => r.ref === (l.source || 'pique-nique.info'));
+/** Ce lieu sert-il de référence à au moins une thématique ? */
+const isRefSource = (l) => refNamesOf(l).length > 0;
 
 /**
- * Confronte un lieu OSM à sa source de référence (`dupPicnic`, lu par
+ * Confronte un lieu OSM à ses sources de référence (`dupPicnic`, lu par
  * `passesFilters` et l'autocomplétion locale). Les références doivent être
  * indexées d'abord — c'est la passe préalable d'`addLieux`.
  */
 function flagDuplicate(l) {
   const rule = DUP_RULES[l.kind];
   l.dupPicnic = !!rule && typeof l.lat === 'number' && typeof l.lon === 'number' &&
-    nearRefLieu(rule.ref, l.lat, l.lon, rule.radius);
+    rule.ref.some((r) => nearRefLieu(r, l.lat, l.lon, rule.radius));
 }
 
 /** Crée (sans l'ajouter au cluster) le marker d'un lieu et l'indexe. */
 function createMarkerFor(lieu) {
   if (typeof lieu.lat !== 'number' || typeof lieu.lon !== 'number') return null;
-  // pique-nique.info → pin verte ; station-service → ambre ; reste → bleue.
+  // pique-nique.info → épingle « table » ; station-service → ambre ; reste → bleue.
   const icon = iconFor(lieu);
   const marker = icon ? L.marker([lieu.lat, lieu.lon], { icon }) : L.marker([lieu.lat, lieu.lon]);
   marker.lieu = lieu;
@@ -971,7 +1029,25 @@ map.on('popupopen', (e) => {
   const btn = root.querySelector('[data-etape-btn]');
   if (btn) btn.addEventListener('click', () => toggleEtape(lieu, btn));
   setupCopyId(root.querySelector('[data-copy-id]'));
+  signalPhotoNeed(lieu.id);
 });
+
+// Fiches déjà signalées dans cette session : rouvrir une popup ne doit pas
+// re-solliciter le serveur.
+const photoSignalled = new Set();
+
+/**
+ * Signale au serveur qu'une fiche vient d'être ouverte : il empile le lieu dans
+ * la file Redis des photos, qu'un cron vide chaque minute. C'est le seul moyen
+ * réaliste de photographier une base de 120 000 lieux — on ne traite que ce que
+ * quelqu'un a réellement regardé. Silencieux et sans attente : la photo, si elle
+ * arrive, sera là à la prochaine ouverture.
+ */
+function signalPhotoNeed(id) {
+  if (photoSignalled.has(id)) return;
+  photoSignalled.add(id);
+  fetch(`/api/lieux/${encodeURIComponent(id)}/photos`, { method: 'POST' }).catch(() => {});
+}
 
 /**
  * Bouton « copier l'identifiant » d'une popup : coche verte ~1,4 s en retour,
