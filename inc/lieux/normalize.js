@@ -68,6 +68,9 @@ export function normalizeLieu(raw, override = null) {
       ovLat !== null && ovLon !== null ? { latitude: ovLat, longitude: ovLon } : null,
     valid,
     source: 'pique-nique.info',
+    // Pays d'origine, renseigné par la Phase 1 du grabber ('FR', 'BE'). Absent
+    // des imports OSM/stations, qui ne couvrent que la France.
+    ...(raw.pays ? { pays: raw.pays } : {}),
     scrapedAt: raw.scrapedAt ? new Date(raw.scrapedAt) : now,
     updatedAt: now,
   };

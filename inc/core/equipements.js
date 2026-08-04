@@ -29,6 +29,10 @@ export const EQUIPEMENTS = [
   // Ajouté par l'import stations-service / aires d'autoroute (tools/import-stations.js) :
   // vrai uniquement là où la présence de carburant est attestée par une source.
   { key: 'Carburant',       emoji: '⛽' },
+  // Ajouté par l'import OSM : `amenity=shelter` (hors abribus) et tout lieu
+  // tagué `shelter=yes` / `covered=yes` — un abri de pluie, seul équipement des
+  // thématiques OSM qui n'avait aucune clé correspondante.
+  { key: 'Abri',            emoji: '🛖' },
 ];
 
 /** Les clés du contrat, dans l'ordre. */

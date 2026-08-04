@@ -1,7 +1,7 @@
 import { lieuxCol } from '../../db.js';
 import { config, depTtlMs } from '../core/config.js';
 import { sleep } from '../core/http.js';
-import { getDepartements, collectIds } from './departements.js';
+import { getZones, collectIds, PAYS_CODES } from './departements.js';
 import { scrapeAireDetail } from './scrape.js';
 import { normalizeLieu } from '../lieux/normalize.js';
 import { loadCoordsOverrides } from '../lieux/overrides.js';
@@ -16,10 +16,11 @@ export const isGrabbing = () => grabbing;
  * 6 000 autres : `npm run grab -- --lieu=8904`.
  *
  * @param {string} id identifiant pique-nique.info
- * @param {{verbose?:boolean}} [opts]
+ * @param {{verbose?:boolean, pays?:string}} [opts] `pays` ('FR'|'BE') n'est
+ *   connu que de la Phase 1 : sans lui, le champ déjà en base est laissé tel quel.
  * @returns {Promise<{discovered:number, inserted:number, skipped:number, failed:number}>}
  */
-export async function grabLieu(id, { verbose = true } = {}) {
+export async function grabLieu(id, { verbose = true, pays } = {}) {
   const log = verbose ? (m) => console.log(m) : () => {};
   const stats = { discovered: 1, inserted: 0, skipped: 0, failed: 0 };
   log(`🔎 fiche #${id} — scraping forcé…`);
@@ -32,7 +33,7 @@ export async function grabLieu(id, { verbose = true } = {}) {
   }
 
   const overrides = loadCoordsOverrides();
-  const doc = normalizeLieu(raw, overrides.get(id) || null);
+  const doc = normalizeLieu({ ...raw, pays }, overrides.get(id) || null);
   // `$setOnInsert` sur les notes : une fiche déjà notée conserve ses avis.
   await lieuxCol().updateOne(
     { _id: id },
@@ -55,15 +56,17 @@ export async function grabLieu(id, { verbose = true } = {}) {
  * La présence d'un doc `lieux` fait sauter le fetch (incrémental). Throttle
  * entre deux fiches.
  *
- * @param {{depTtlMs?:number, throttleMs?:number, verbose?:boolean}} [opts]
- *   `verbose` : trace ligne par ligne chaque département et chaque aire
+ * @param {{depTtlMs?:number, throttleMs?:number, verbose?:boolean, pays?:string[]}} [opts]
+ *   `verbose` : trace ligne par ligne chaque zone et chaque aire
  *   (activé par `npm run grab`, silencieux pour le cron/boot).
+ *   `pays` : sous-ensemble de PAYS_CODES (défaut : France + Belgique).
  * @returns {Promise<{discovered:number, inserted:number, skipped:number, failed:number}>}
  */
 export async function runGrab({
   depTtlMs: ttl = depTtlMs(),
   throttleMs = config.grabThrottleMs,
   verbose = false,
+  pays = PAYS_CODES,
 } = {}) {
   if (grabbing) {
     console.warn('⏭️  grab déjà en cours, appel ignoré');
@@ -78,26 +81,29 @@ export async function runGrab({
   const overrides = loadCoordsOverrides();
 
   try {
-    // Phase 1 — collecte des ids.
-    const deps = getDepartements();
-    log(`🗺️  Phase 1 — collecte des ids sur ${deps.length} départements…`);
-    const ids = new Set();
+    // Phase 1 — collecte des ids, département français par département puis
+    // province belge. Le pays est retenu par id : c'est la seule occasion de le
+    // connaître, la fiche elle-même ne le dit pas.
+    const zones = getZones(pays);
+    log(`🗺️  Phase 1 — collecte des ids sur ${zones.length} zones (${pays.join('+')})…`);
+    const paysById = new Map();
     const srcLabel = { cache: 'cache frais', fetched: 'récupéré', fallback: 'cache périmé (réseau KO)' };
-    for (let d = 0; d < deps.length; d++) {
-      const dep = deps[d];
-      const { ids: depIds, source } = await collectIds(dep, ttl);
-      depIds.forEach((i) => ids.add(i));
+    for (let d = 0; d < zones.length; d++) {
+      const zone = zones[d];
+      const { ids: zoneIds, source } = await collectIds(zone, ttl);
+      for (const i of zoneIds) if (!paysById.has(i)) paysById.set(i, zone.pays);
       log(
-        `   [${String(d + 1).padStart(3)}/${deps.length}] dép ${dep.padEnd(3)} ` +
-          `→ ${String(depIds.length).padStart(3)} aires (${srcLabel[source]}) ` +
-          `· ${ids.size} cumulées`,
+        `   [${String(d + 1).padStart(3)}/${zones.length}] ${zone.label.padEnd(7)} ` +
+          `→ ${String(zoneIds.length).padStart(3)} aires (${srcLabel[source]}) ` +
+          `· ${paysById.size} cumulées`,
       );
     }
-    stats.discovered = ids.size;
-    console.log(`🗺️  ${ids.size} aires découvertes sur ${deps.length} départements`);
+    const ids = paysById.keys();
+    stats.discovered = paysById.size;
+    console.log(`🗺️  ${paysById.size} aires découvertes sur ${zones.length} zones (${pays.join('+')})`);
 
     // Phase 2 — scraping des fiches inconnues.
-    const total = ids.size;
+    const total = paysById.size;
     log(`🔎 Phase 2 — ${total} aires à examiner (scraping des nouvelles)…`);
     let n = 0;
     for (const id of ids) {
@@ -116,7 +122,7 @@ export async function runGrab({
         stats.failed++;
         log(`${prefix} ✗ échec fetch (ignorée)`);
       } else {
-        const doc = normalizeLieu(raw, overrides.get(id) || null);
+        const doc = normalizeLieu({ ...raw, pays: paysById.get(id) }, overrides.get(id) || null);
         await lieuxCol().updateOne(
           { _id: id },
           { $set: doc, $setOnInsert: { noteAvg: null, noteCount: 0 } },

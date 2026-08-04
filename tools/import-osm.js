@@ -1,45 +1,61 @@
 // Import « pseudo-aires » OpenStreetMap : `npm run import`.
 //
-// Charge dans MongoDB (collection `lieux`) les aires de jeux, aires de repos et
-// aires de service issues d'OpenStreetMap via l'API Overpass. Ces lieux ne
-// viennent PAS de pique-nique.info : ils portent `source:'openstreetmap'` + un
-// `kind`, un `_id` préfixé `osm:` (aucune collision avec les ids numériques), et
-// leurs `equipementsActifs` pilotent le filtre thématique du frontend (une aire
-// de jeux ne s'affiche sous filtre que si « Aire de jeux » est coché, etc.).
+// Charge dans MongoDB (collection `lieux`) les objets OSM qui décrivent un
+// endroit où pique-niquer, via l'API Overpass. Ces lieux ne viennent PAS de
+// pique-nique.info : ils portent `source:'openstreetmap'` + un `kind`, un `_id`
+// préfixé `osm:` (aucune collision avec les ids numériques), et leurs
+// `equipementsActifs` pilotent le filtre thématique du frontend (une aire de
+// jeux ne s'affiche sous filtre que si « Aire de jeux » est coché, etc.).
 //
 // Idempotent : upsert par `_id`, ré-exécutable pour rafraîchir. Throttle entre
 // chaque cellule Overpass (politesse envers le service public).
 //
 // Usage :
-//   npm run import                 # les 3 thématiques
+//   npm run import                 # le lot par défaut (8 thématiques)
 //   npm run import -- jeux         # aires de jeux seules
-//   npm run import -- repos service
+//   npm run import -- picnic table barbecue
+//   npm run import -- banc eau     # hors lot par défaut : très gros volumes
+//   npm run import -- --liste      # liste les thématiques et leurs tags
 import { connect, close, lieuxCol } from '../db.js';
 import { normalizeLieu } from '../inc/lieux/normalize.js';
 import { sleep } from '../inc/core/http.js';
-import { KINDS, franceCells, fetchOverpass, elementToRaw } from '../inc/grabber/overpass.js';
+import { KINDS, DEFAUT, franceCells, fetchOverpass, elementToRaw } from '../inc/grabber/overpass.js';
 
 const THROTTLE_MS = 1500; // pause entre deux cellules Overpass
 
-// Alias CLI → clés de KINDS.
+// Alias courts pour la CLI ; le nom complet du `kind` marche toujours.
 const ALIAS = {
   jeux: 'aire-de-jeux',
   repos: 'aire-de-repos',
   service: 'aire-de-service',
-  'aire-de-jeux': 'aire-de-jeux',
-  'aire-de-repos': 'aire-de-repos',
-  'aire-de-service': 'aire-de-service',
+  picnic: 'aire-de-pique-nique',
+  'pique-nique': 'aire-de-pique-nique',
+  table: 'table-de-pique-nique',
+  bbq: 'barbecue',
+  firepit: 'foyer',
+  shelter: 'abri',
+  bench: 'banc',
+  eau: 'point-eau',
+  water: 'point-eau',
+  ...Object.fromEntries(Object.keys(KINDS).map((k) => [k, k])),
 };
 
-/** Résout les thématiques demandées en CLI (toutes par défaut). */
+/** Résout les thématiques demandées en CLI (le lot `DEFAUT` sinon). */
 function selectedKinds() {
   const args = process.argv.slice(2).map((a) => a.toLowerCase());
-  if (!args.length) return Object.keys(KINDS);
+  if (args.includes('--liste')) {
+    console.log('Thématiques disponibles (★ = dans le lot par défaut) :');
+    for (const [k, def] of Object.entries(KINDS)) {
+      console.log(`  ${DEFAUT.includes(k) ? '★' : ' '} ${k.padEnd(22)} ${def.filter.padEnd(56)} → ${def.base.join(', ')}`);
+    }
+    process.exit(0);
+  }
+  if (!args.length) return DEFAUT;
   const kinds = [];
   for (const a of args) {
     const k = ALIAS[a];
     if (!k) {
-      console.error(`❌ thématique inconnue: « ${a} » (attendu: jeux | repos | service)`);
+      console.error(`❌ thématique inconnue: « ${a} » — voir « npm run import -- --liste »`);
       process.exit(1);
     }
     if (!kinds.includes(k)) kinds.push(k);
@@ -83,7 +99,7 @@ async function main() {
     for (const el of elements) {
       // Retrouve la thématique depuis les tags (l'élément peut matcher plusieurs
       // sélecteurs, on prend le premier demandé qui correspond).
-      const kind = kinds.find((k) => matchesKind(k, el.tags || {}));
+      const kind = kinds.find((k) => KINDS[k].match(el.tags || {}));
       if (!kind) continue;
 
       const mapped = elementToRaw(el, kind);
@@ -119,14 +135,6 @@ async function main() {
   );
   await close();
   process.exit(0);
-}
-
-/** Un élément OSM appartient-il à la thématique `kind` ? (contrôle par tags) */
-function matchesKind(kind, tags) {
-  if (kind === 'aire-de-jeux') return tags.leisure === 'playground';
-  if (kind === 'aire-de-repos') return tags.highway === 'rest_area';
-  if (kind === 'aire-de-service') return tags.highway === 'services';
-  return false;
 }
 
 main().catch((err) => {

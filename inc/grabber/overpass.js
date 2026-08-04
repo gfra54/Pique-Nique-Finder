@@ -1,8 +1,16 @@
 // Import « pseudo-aires » depuis OpenStreetMap via l'API Overpass.
-// Trois thématiques : aires de jeux (leisure=playground), aires de repos
-// (highway=rest_area) et aires de service (highway=services). Chaque élément OSM
-// est projeté sur le contrat d'équipements figé (inc/core/equipements.js) afin de
-// se comporter comme une aire normale vis-à-vis du filtre thématique du frontend.
+//
+// Chaque élément OSM est projeté sur le contrat d'équipements figé
+// (inc/core/equipements.js) afin de se comporter comme une aire normale vis-à-vis
+// du filtre thématique du frontend : c'est le sens de `base` ci-dessous, qui lie
+// une thématique à la clé de filtre correspondante.
+//
+// `DEFAUT` ne retient que les thématiques qui *constituent* un endroit où
+// pique-niquer. `amenity=bench` et `amenity=drinking_water` sont définies mais
+// hors du lot par défaut : un banc ou une fontaine n'est pas un lieu de
+// pique-nique, et leur volume (le comptage Overpass des bancs français dépasse
+// même le délai maximal du service) noierait la carte. Elles restent
+// importables nommément : `npm run import -- banc eau`.
 import { EQ_KEYS } from '../core/equipements.js';
 import { sleep } from '../core/http.js';
 
@@ -18,29 +26,95 @@ const USER_AGENT =
 /**
  * Définition des thématiques importées.
  *  - `filter`  : fragment Overpass QL (sans le sélecteur d'aire, ajouté par bbox).
- *  - `base`    : équipements toujours actifs pour la thématique.
+ *  - `match`   : même condition, côté JS — une requête interroge toutes les
+ *                thématiques d'un coup, il faut ensuite réattribuer chaque
+ *                élément. Les deux DOIVENT dire la même chose, d'où leur
+ *                voisinage immédiat ici.
+ *  - `base`    : équipements toujours actifs pour la thématique — c'est le lien
+ *                entre un tag OSM et le filtre correspondant du frontend.
  *  - `defautNom`: nom de repli quand l'élément OSM n'a pas de tag `name`.
  */
 export const KINDS = {
   'aire-de-jeux': {
     label: 'Aire de jeux',
     filter: '["leisure"="playground"]',
+    match: (t) => t.leisure === 'playground',
     base: ['Aire de jeux'],
     defautNom: 'Aire de jeux',
   },
   'aire-de-repos': {
     label: 'Aire de repos',
     filter: '["highway"="rest_area"]',
+    match: (t) => t.highway === 'rest_area',
     base: ['Parking', 'Table & banc'],
     defautNom: 'Aire de repos',
   },
   'aire-de-service': {
     label: 'Aire de service',
     filter: '["highway"="services"]',
+    match: (t) => t.highway === 'services',
     base: ['Parking', 'Wc'],
     defautNom: 'Aire de service',
   },
+  // Le tag OSM qui décrit exactement l'objet de ce site.
+  'aire-de-pique-nique': {
+    label: 'Aire de pique-nique',
+    filter: '["tourism"="picnic_site"]',
+    match: (t) => t.tourism === 'picnic_site',
+    base: ['Table & banc'],
+    defautNom: 'Aire de pique-nique',
+  },
+  'table-de-pique-nique': {
+    label: 'Table de pique-nique',
+    filter: '["leisure"="picnic_table"]',
+    match: (t) => t.leisure === 'picnic_table',
+    base: ['Table & banc'],
+    defautNom: 'Table de pique-nique',
+  },
+  barbecue: {
+    label: 'Barbecue',
+    filter: '["amenity"="bbq"]',
+    match: (t) => t.amenity === 'bbq',
+    base: ['Barbecue'],
+    defautNom: 'Barbecue',
+  },
+  foyer: {
+    label: 'Foyer',
+    filter: '["leisure"="firepit"]',
+    match: (t) => t.leisure === 'firepit',
+    base: ['Barbecue'],
+    defautNom: 'Foyer',
+  },
+  // `amenity=shelter` est majoritairement composé d'abribus : sans l'exclusion
+  // de `shelter_type=public_transport`, on importerait le réseau de bus français.
+  abri: {
+    label: 'Abri',
+    filter: '["amenity"="shelter"]["shelter_type"!="public_transport"]',
+    match: (t) => t.amenity === 'shelter' && t.shelter_type !== 'public_transport',
+    base: ['Abri'],
+    defautNom: 'Abri',
+  },
+  banc: {
+    label: 'Banc',
+    filter: '["amenity"="bench"]',
+    match: (t) => t.amenity === 'bench',
+    base: ['Table & banc'],
+    defautNom: 'Banc',
+  },
+  'point-eau': {
+    label: 'Point d\'eau',
+    filter: '["amenity"="drinking_water"]',
+    match: (t) => t.amenity === 'drinking_water',
+    base: ['Point eau'],
+    defautNom: 'Point d\'eau',
+  },
 };
+
+/** Thématiques balayées quand la CLI n'en nomme aucune (cf. en-tête). */
+export const DEFAUT = [
+  'aire-de-jeux', 'aire-de-repos', 'aire-de-service',
+  'aire-de-pique-nique', 'table-de-pique-nique', 'barbecue', 'foyer', 'abri',
+];
 
 /** Renvoie true si un tag OSM « oui-ish » (yes/designated/limited/customers). */
 const yesish = (v) => ['yes', 'designated', 'limited', 'customers', 'public'].includes(v);
@@ -48,8 +122,12 @@ const yesish = (v) => ['yes', 'designated', 'limited', 'customers', 'public'].in
 /**
  * Dérive les équipements actifs d'un élément OSM : base de la thématique +
  * enrichissement selon les tags présents. Retourne un objet `{ EQ_KEY: bool }`
- * couvrant les 9 clés (les absentes à false), directement consommable par
- * `normalizeLieu`.
+ * couvrant toutes les clés du contrat (les absentes à false), directement
+ * consommable par `normalizeLieu`.
+ *
+ * L'enrichissement compte autant que la base : une `tourism=picnic_site` taguée
+ * `bbq=yes` + `toilets=yes` + `shelter=yes` doit ressortir sous ces trois
+ * filtres, pas seulement sous « Table & banc ».
  * @param {string} kind
  * @param {Record<string,string>} tags
  */
@@ -58,11 +136,13 @@ function equipementsFromTags(kind, tags = {}) {
 
   if (yesish(tags.wheelchair)) actifs.add('Acces handicape');
   if (yesish(tags.toilets) || tags.toilets === 'yes') actifs.add('Wc');
-  if (yesish(tags.drinking_water)) actifs.add('Point eau');
-  if (yesish(tags.bench)) actifs.add('Table & banc');
+  if (yesish(tags.drinking_water) || yesish(tags.water_point)) actifs.add('Point eau');
+  if (yesish(tags.bench) || yesish(tags.table) || yesish(tags.picnic_table)) actifs.add('Table & banc');
   if (yesish(tags.waste_basket) || yesish(tags.waste_disposal)) actifs.add('Poubelle');
-  if (yesish(tags.bbq) || yesish(tags.barbecue_grill)) actifs.add('Barbecue');
-  if (tags.leisure === 'playground') actifs.add('Aire de jeux');
+  if (yesish(tags.bbq) || yesish(tags.barbecue_grill) || yesish(tags.fireplace)) actifs.add('Barbecue');
+  if (yesish(tags.shelter) || yesish(tags.covered)) actifs.add('Abri');
+  if (yesish(tags.parking) || tags.amenity === 'parking') actifs.add('Parking');
+  if (tags.leisure === 'playground' || yesish(tags.playground)) actifs.add('Aire de jeux');
 
   const eq = {};
   for (const key of EQ_KEYS) eq[key] = actifs.has(key);
