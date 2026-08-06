@@ -687,7 +687,16 @@ const pinsEnCours = new Set();
 async function ajouterPin(nom, src, l, h, rogne = 0) {
   if (map.hasImage(nom) || pinsEnCours.has(nom)) return;
   pinsEnCours.add(nom);
-  const img = await chargerImage(src);
+  let img;
+  try {
+    img = await chargerImage(src);
+  } catch (err) {
+    // Sans ce `finally`, un nom resté « en cours » ne serait plus jamais
+    // réessayé et son épingle manquerait pour de bon.
+    pinsEnCours.delete(nom);
+    console.warn(`épingle ${nom} illisible`, err);
+    return;
+  }
   const c = document.createElement('canvas');
   c.width = (l + PIN_MARGE * 2) * 2;
   c.height = (h - rogne + PIN_MARGE) * 2;
@@ -734,10 +743,23 @@ async function chargerPins() {
   ]);
 }
 
-/** Épingle d'étape : goutte orange numérotée, enregistrée à la demande. */
+/**
+ * Épingle d'étape : goutte orange numérotée, dessinée à la demande — leur nombre
+ * n'est pas connu d'avance.
+ *
+ * Le `pinsEnCours` est ici LOAD-BEARING. Sans lui, chaque republication
+ * redemandait une inscription déjà en vol, et cette demande — satisfaite
+ * immédiatement puisqu'il n'y avait rien à faire — replanifiait une
+ * republication. Le tout en micro-tâches : la file ne se vidait jamais, donc le
+ * chargement de l'image (une macro-tâche) n'avait jamais lieu, donc l'épingle
+ * n'existait jamais, donc la boucle ne s'arrêtait pas. Page figée, itinéraire
+ * jamais tracé.
+ */
 function iconEtape(n) {
   const nom = `pin-etape-${n}`;
-  if (!map.hasImage(nom)) ajouterPinSVG(nom, pinSVG('#ea580c', String(n))).then(rebuildPins);
+  if (!map.hasImage(nom) && !pinsEnCours.has(nom)) {
+    ajouterPinSVG(nom, pinSVG('#ea580c', String(n))).then(rebuildPins);
+  }
   return nom;
 }
 
