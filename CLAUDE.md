@@ -156,12 +156,15 @@ pdfkit, sharp.
   discarding its answer, so the server stops computing it. `syncClusters()` is
   the single entry point on purpose — the *clearing* (route drawn, zoom back
   above the threshold) stays synchronous, only the fetch is deferred.
-- **Loading indicator** (`#loadIndicator`, bottom of the filter rail): lit while
+- **Loading indicator** (`#loadIndicator`, floating bottom-right, no frame): lit while
   any lieux request is in flight — boot, bbox, aggregates, route corridor — via
   the `fetchLieux()` wrapper. A **counter**, not a boolean: several loads overlap
   when crossing the zoom threshold and the first one to finish would switch off
   the others' indicator. Shown after `LOAD_DELAI` (200 ms) so a cached answer
-  doesn't make it flash.
+  doesn't make it flash. It floats over the map with no card behind it, so its
+  contrast comes from a white `drop-shadow` halo, and `pointer-events: none`
+  keeps it from swallowing gestures. On mobile it shifts left of the filter
+  rail, which owns that corner.
 - **Pins & popup by source**: `isPseudoLieu(l)` (any source other than
   `pique-nique.info`, or an id prefixed `osm:`/`fuel:`/`ign:`) drives both, via
   `iconFor()`. pique-nique.info → `PICNIC_ICON` (`marker-picnic.png`); every

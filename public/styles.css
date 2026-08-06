@@ -63,27 +63,26 @@ body {
   border-radius: 50%;
 }
 
-/* Témoin de chargement, au bas du rail : il s'ajoute et se retire du rail, d'où
-   l'arrondi qu'il reprend au ⭐ tant qu'il est affiché. Ce n'est pas un bouton —
-   ni curseur main, ni survol. */
-.load-ind {
-  border-bottom: none;
-  border-top: 1px solid #dcdcdc;
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
+/* Témoin de chargement : flottant en bas à droite, sans cadre. Posé au-dessus de
+   la ligne d'attribution Leaflet, et transparent aux gestes — il passe sur la
+   carte, il ne doit pas la bloquer. Le halo blanc lui donne son contraste sur
+   les fonds satellite, à défaut de fond opaque. */
+#loadIndicator {
+  position: absolute;
+  right: 12px;
+  bottom: 26px;
+  z-index: 1000;
+  display: flex;
   color: #16a34a;
-  cursor: default;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, .95))
+          drop-shadow(0 1px 3px rgba(0, 0, 0, .35));
 }
-.load-ind:hover { background: #fff; }
-.load-ind svg { display: block; animation: tourne 0.9s linear infinite; }
-#toolbar:has(#loadIndicator:not([hidden])) #btnNote {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
+#loadIndicator svg { display: block; animation: tourne 0.9s linear infinite; }
 @keyframes tourne { to { transform: rotate(360deg); } }
-/* Le mouvement est l'information : sans lui, un rond vert fixe ne dit rien. */
+/* Le mouvement est l'information : sans lui, un arc vert fixe ne dit rien. */
 @media (prefers-reduced-motion: reduce) {
-  .load-ind svg { animation-duration: 2.4s; }
+  #loadIndicator svg { animation-duration: 2.4s; }
 }
 .sr-only {
   position: absolute;
@@ -737,5 +736,9 @@ input[type="range"] { width: 100%; accent-color: #16a34a; }
   .brand-tagline { display: none; }
 
   #searchPanel.collapsed { max-width: 78vw; }
+
+  /* Le rail de filtres occupe le coin bas-droit sur petit écran : le témoin se
+     décale à sa gauche plutôt que de passer dessous. */
+  #loadIndicator { right: 50px; bottom: 30px; }
 }
 
