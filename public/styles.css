@@ -68,7 +68,9 @@ body {
    carte, il ne doit pas la bloquer. Le halo blanc lui donne son contraste sur
    les fonds satellite, à défaut de fond opaque. */
 #loadIndicator {
-  position: absolute;
+  /* `fixed` et non `absolute` : ancré au coin de la fenêtre, quoi qu'il arrive
+     au flux de la page. */
+  position: fixed;
   right: 12px;
   bottom: 26px;
   z-index: 1000;
