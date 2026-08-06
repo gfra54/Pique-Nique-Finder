@@ -15,6 +15,11 @@ const markersById = new Map();
 const loadedIds = new Set();    // ids déjà intégrés (dédoublonnage des chargements bbox)
 
 const activeEq = new Set();     // filtres équipements (AND)
+// Filtre actif à l'arrivée sur le site : c'est l'objet de la page, et sans lui
+// une vue dense montre surtout des bancs, des abris et des stations-service.
+// Il coûte 235 aires pique-nique.info sur 6 151 (celles dont la fiche ne
+// mentionne pas de table) — un clic sur le rail les ramène.
+const EQ_DEFAUT = 'Table & banc';
 let showNearby = true;          // afficher les aires du couloir (hors étapes) ?
 let noteFilter = null;          // { min, max } ou null
 let searchMode = 'lieu';        // 'lieu' | 'itineraire'
@@ -34,8 +39,6 @@ let routeLayers = [];          // polylines Leaflet
 let selectedRouteLine = null;  // turf lineString du tracé sélectionné (pleine résolution)
 let simplifiedRouteLine = null;// version simplifiée (rapide) pour le filtrage distance
 let routeCandidateIds = null;  // Set<id> des lieux dans le couloir (cache géo), null si pas de trajet
-let temporalPoint = null;      // { lat, lon } estimé à l'heure cible, ou null
-let temporalMarker = null;
 const etapeCache = new Map();  // clé lieuId → { text }
 
 // Étapes intermédiaires du trajet : lieux ajoutés depuis leur popup, dans l'ordre
@@ -48,11 +51,15 @@ let routeLegsKey = '';         // signature du trajet ayant produit ces tronçon
 let baseRoute = null;          // trajet direct départ→arrivée, référence du détour
 let baseRouteKey = '';         // signature (départ|arrivée|mode) de cette référence
 
-// Partage : code court (`shareId`) + jeton d'écriture (`shareToken`, connu du
-// seul créateur et conservé en localStorage). Rien n'est stocké côté serveur
-// tant que le bouton « Partager » n'a pas été utilisé.
+// Partage : code court (`shareId`) + jeton d'écriture (`shareToken`, conservé en
+// localStorage par le créateur et par quiconque reçoit un lien modifiable).
+// Rien n'est stocké côté serveur tant que le bouton « Partager » n'a pas été
+// utilisé. `shareMode` retient lequel des deux liens on propose ('lecture' ou
+// 'edition') — un choix d'affichage, jamais persisté : le lien modifiable se
+// redemande sciemment.
 let shareId = null;
 let shareToken = null;
+let shareMode = 'lecture';
 let lastPushedQuery = null;
 
 // Paramètres d'URL capturés au chargement : `syncURL()` réécrit l'URL très tôt
@@ -86,6 +93,19 @@ const toMin = (hhmm) => {
   return (h || 0) * 60 + (m || 0);
 };
 const $ = (id) => document.getElementById(id);
+/**
+ * Écouteur tolérant à un élément absent. Le HTML est servi par le cache CDN
+ * alors que ce script revalide à chaque requête : après une mise en ligne, un
+ * visiteur peut recevoir l'ancienne page ET le nouveau script. Un
+ * `$('nouveau').addEventListener` planterait alors au niveau racine — donc
+ * avant `boot()`, et c'est toute la carte qui ne s'affiche plus, pour un bouton
+ * manquant. On prévient dans la console et on continue.
+ */
+function on(id, ev, fn) {
+  const el = $(id);
+  if (el) el.addEventListener(ev, fn);
+  else console.warn(`#${id} absent du HTML — page en cache plus ancienne que app.js ?`);
+}
 const coordStr = (pt) => `${pt.lat.toFixed(6)},${pt.lon.toFixed(6)}`;
 
 // État « chargement » d'un bouton : spinner CSS (.loading) + désactivation.
@@ -246,10 +266,7 @@ function buildParams(withShare = true) {
     if (!showNearby) p.set('near', '0');
     // Alternative retenue parmi les tracés proposés (0 = la première).
     if (selectedRouteIndex > 0) p.set('route', String(selectedRouteIndex));
-    if (timeEnabled()) {
-      p.set('start', $('startTime').value);
-      p.set('target', $('targetTime').value);
-    }
+    if (departMinutes() != null) p.set('start', $('startTime').value);
   }
   // Code de partage + jeton d'édition : présents dans l'URL longue (donc
   // transportables d'un navigateur à l'autre par copier-coller), jamais dans
@@ -316,6 +333,20 @@ async function copyToClipboard(text) {
 }
 
 /**
+ * URL à partager. En mode « édition » le jeton d'écriture voyage dans le lien
+ * (`?t=`) : celui qui l'ouvre le range dans son `localStorage` et pousse dès
+ * lors ses propres modifications sous le même code. C'est le seul moyen de
+ * partager les droits — le jeton n'est jamais dans l'état stocké, et le code
+ * court seul reste en lecture.
+ */
+function shareLinkUrl(mode = shareMode) {
+  const base = `${location.origin}/i/${shareId}`;
+  return mode === 'edition' && shareToken
+    ? `${base}?t=${encodeURIComponent(shareToken)}`
+    : base;
+}
+
+/**
  * Crée le lien court à la demande (premier clic) puis le copie. Les clics
  * suivants réutilisent le même code : le lien partagé reste valable et reflète
  * les modifications ultérieures.
@@ -336,20 +367,35 @@ async function ensureShareLink() {
   }
   lastPushedQuery = null;
   pushShare();                        // aligne le stockage sur l'état courant
-  return `${location.origin}/i/${shareId}`;
+  // Toujours la forme en lecture : c'est aussi ce que la feuille de route PDF
+  // imprime, et un jeton d'écriture n'a rien à faire sur un papier qui circule.
+  return shareLinkUrl('lecture');
+}
+
+/** Affiche (et copie) le lien du mode courant, une fois le code court obtenu. */
+async function showShareLink() {
+  const url = shareLinkUrl();
+  $('shareUrl').value = url;
+  $('shareResult').hidden = false;
+  // `?.` pour la même raison que `on()` : une page en cache peut ne pas encore
+  // avoir la bascule, le lien doit quand même se copier.
+  $('shareRead')?.classList.toggle('active', shareMode !== 'edition');
+  $('shareWrite')?.classList.toggle('active', shareMode === 'edition');
+  const copied = await copyToClipboard(url);
+  const quoi = copied ? 'Lien copié' : 'Copiez ce lien';
+  $('shareMsg').textContent = shareMode === 'edition'
+    // Le ton est volontairement net : ce lien donne le droit d'écrire, et rien
+    // ne permet de le retirer ensuite (le jeton est le seul secret).
+    ? `${quoi} — toute personne qui l’ouvrira pourra modifier ce trajet.`
+    : `${quoi} — il restera à jour si vous modifiez le trajet.`;
 }
 
 async function shareItinerary() {
   const btn = $('btnShare');
   btn.classList.add('loading');
   try {
-    const url = await ensureShareLink();
-    $('shareUrl').value = url;
-    $('shareResult').hidden = false;
-    const copied = await copyToClipboard(url);
-    $('shareMsg').textContent = copied
-      ? 'Lien copié — il restera à jour si vous modifiez le trajet.'
-      : 'Copiez ce lien — il restera à jour si vous modifiez le trajet.';
+    await ensureShareLink();
+    await showShareLink();
   } catch (err) {
     console.error('partage échoué', err);
     $('shareResult').hidden = false;
@@ -362,19 +408,26 @@ async function shareItinerary() {
 
 /**
  * Ouverture d'un lien court `/i/<code>` : récupère l'état stocké, s'en sert
- * comme paramètres initiaux et rétablit une URL normale. Le jeton d'écriture
- * n'est présent que chez le créateur → un visiteur ne modifie pas le lien.
+ * comme paramètres initiaux et rétablit une URL normale. Sans jeton on reste en
+ * lecture ; le jeton vient soit du `localStorage` (on est le créateur), soit du
+ * lien lui-même (`/i/<code>?t=…`, partage avec droits de modification) — auquel
+ * cas il est rangé pour les visites suivantes, le lien n'étant pas forcément
+ * conservé par celui qui l'a reçu.
  */
 async function resolveShortLink() {
   const m = location.pathname.match(/^\/i\/([A-Za-z0-9]{4,32})\/?$/);
   if (!m) return;
+  // Lu AVANT le `replaceState` ci-dessous, qui remplace le query string par
+  // l'état stocké et emporterait le jeton avec lui.
+  const jeton = new URLSearchParams(location.search).get('t');
   try {
     const res = await fetch(`/api/itineraires/${m[1]}`);
     if (!res.ok) throw new Error('code inconnu');
     const data = await res.json();
     initialParams = new URLSearchParams(data.query || '');
     shareId = m[1];
-    shareToken = localStorage.getItem(`share-token:${shareId}`);
+    if (jeton) localStorage.setItem(`share-token:${shareId}`, jeton);
+    shareToken = jeton || localStorage.getItem(`share-token:${shareId}`);
     lastPushedQuery = data.query || null;
     history.replaceState(null, '', '/?' + (data.query || ''));
   } catch (err) {
@@ -395,7 +448,7 @@ async function boot() {
     // (autocomplétion par nom et filtre couloir restent complets pour elles).
     // Les pseudo-aires OSM (50k+) sont chargées ensuite par bbox, à la demande.
     const [lieuxData, eqData] = await Promise.all([
-      fetch('/api/lieux?source=pique-nique.info').then((r) => r.json()),
+      fetchLieux('/api/lieux?source=pique-nique.info'),
       fetch('/api/equipements').then((r) => r.json()),
     ]);
     base = lieuxData.lieux || [];
@@ -417,9 +470,10 @@ async function boot() {
   updateMarkers();
 
   booting = false;
-  // Mobile : on démarre sur la card réduite — la carte est l'objet de la page,
-  // le panneau se rouvre d'un toucher (no-op hors petit écran).
-  setPanelCollapsed(true);
+  // Mobile : on démarre sur la card réduite — l'écran est trop étroit pour la
+  // carte ET le panneau, et celui-ci se rouvre d'un toucher. Sur grand écran le
+  // panneau reste ouvert : c'est là qu'on commence une recherche.
+  if (isMobileLayout()) setPanelCollapsed(true);
   // La popup ouverte est reprise de l'URL AVANT le premier `syncURL()`, sinon
   // le paramètre `lieu` serait effacé (openLieuId encore nul) et un second
   // rechargement n'aurait plus rien à restaurer.
@@ -437,10 +491,18 @@ async function boot() {
     computeRoute();
   }
 
-  // Premier chargement OSM de la vue courante, puis à chaque déplacement.
-  loadOsmForView();
-  map.on('moveend', debounce(loadOsmForView, 350));
+  // Premier chargement de la vue courante, puis à chaque déplacement : les
+  // points au-delà d'OSM_MIN_ZOOM, les agrégats en deçà. Les deux fonctions se
+  // désistent d'elles-mêmes hors de leur plage de zoom, et toutes deux diffèrent
+  // leur requête — le `setView` de la restauration d'URL n'a pas encore rendu
+  // la main ici, l'appel d'amorce et le `moveend` de son animation se
+  // rattrapent donc en un seul chargement.
+  refreshView();
+  map.on('moveend', refreshView);
 }
+
+/** Recharge ce que la vue courante demande (points ou agrégats). */
+function refreshView() { scheduleOsmForView(); syncClusters(); }
 
 /* --------------------------- Toolbar ----------------------------------- */
 function buildToolbar(list) {
@@ -544,11 +606,14 @@ function makeImagePin(file) {
 const PICNIC_ICON = makeImagePin('marker-picnic.png');
 
 // Épingles par type de lieu : une station-service, une aire de jeux ou une aire
-// de repos se reconnaissent au pictogramme, sans ouvrir la popup.
+// de repos se reconnaissent au pictogramme, sans ouvrir la popup. Une table OSM
+// reprend l'épingle de pique-nique.info : c'est le même objet sur le terrain,
+// seule la provenance diffère — et la popup, elle, la dit.
 const KIND_ICONS = {
   'station-service': makeImagePin('pin-station.png'),
   'aire-de-jeux': makeImagePin('pin-parc.png'),
   'aire-de-repos': makeImagePin('pin-repos.png'),
+  'table-de-pique-nique': makeImagePin('marker-picnic.png'),
 };
 
 // Repères des extrémités du trajet : rond blanc au départ, drapeau à damier à
@@ -599,7 +664,13 @@ const isPseudoLieu = (l) =>
 
 /**
  * Icône du pin : épingle pique-nique.info, épingle dessinée du `kind` (station,
- * aire de jeux), sinon `null` = pin bleue Leaflet par défaut.
+ * aire de jeux, table), sinon `null` = pin bleue Leaflet par défaut.
+ *
+ * Un groupe porte la MÊME épingle qu'un lieu isolé de sa thématique : la goutte
+ * numérotée qu'il arborait auparavant faisait lire « 4 » comme une catégorie de
+ * plus, là où le pictogramme dit ce qui est sur place. Le nombre reste dans le
+ * titre de la popup et dans l'infobulle du meneur (« 4 tables de pique-nique du
+ * Parc X »), où il est lisible sans se battre avec le fond de carte.
  */
 const iconFor = (l) => (isPseudoLieu(l) ? (KIND_ICONS[l.kind] || null) : PICNIC_ICON);
 
@@ -688,12 +759,94 @@ function flagDuplicate(l) {
     rule.ref.some((r) => nearRefLieu(r, l.lat, l.lon, rule.radius));
 }
 
+/* --- Regroupement : plusieurs objets identiques au même endroit ---------- */
+// OSM cartographie chaque table de pique-nique individuellement : une aire d'une
+// dizaine de tables donne dix épingles superposées, illisibles et sans intérêt
+// (mesuré sur la base : 178 000 tables pour 99 000 endroits distincts, soit 44 %
+// d'épingles en trop). On n'en montre qu'une, au centre de gravité du groupe et
+// libellée au pluriel.
+//
+// Le regroupement est incrémental, comme `refGrid` : seuls les MENEURS sont
+// indexés, un suiveur ne l'est jamais. Un groupe ne peut donc pas s'étendre de
+// proche en proche — son rayon reste borné par `rayon` autour du meneur, là où
+// un regroupement par chaînage aurait fusionné toute une berge de 2 km.
+// Corollaire assumé : le meneur est le premier arrivé (ordre de Mongo), donc le
+// découpage dépend de l'ordre de chargement — sans conséquence visible, l'épingle
+// étant posée au barycentre.
+//
+// Étendre à d'autres thématiques = une ligne ici. Mesures sur la base actuelle :
+// barbecue −18 %, foyer −13 %, abri −12 %, aire de jeux −15 %.
+const GROUPE_CELL = 0.01;
+const GROUPES = {
+  'table-de-pique-nique': {
+    rayon: 100, singulier: 'Table de pique-nique', pluriel: 'tables de pique-nique',
+  },
+};
+const groupeGrid = new Map();      // "kind|i:j" → [lieux meneurs]
+
+/** Nom affiché : le pluriel du groupe, en conservant son complément toponymique. */
+function nomAffiche(lieu) {
+  const g = lieu.groupe;
+  if (!g || g.n < 2) return lieu.nom;
+  const regle = GROUPES[lieu.kind];
+  // « Table de pique-nique du Parc X » → « 4 tables de pique-nique du Parc X ».
+  const suffixe = lieu.nom.startsWith(regle.singulier) ? lieu.nom.slice(regle.singulier.length) : '';
+  return `${g.n} ${regle.pluriel}${suffixe}`;
+}
+
+/**
+ * Recale l'épingle du meneur sur le barycentre de son groupe. L'épingle ne
+ * change pas (plus de pastille numérotée) : le compte se lit dans l'infobulle,
+ * rebâtie ici à chaque nouveau membre.
+ */
+function majMeneur(lieu) {
+  const m = markersById.get(lieu.id);
+  if (!m) return;
+  m.setLatLng([lieu.groupe.lat, lieu.groupe.lon]);
+  m.unbindTooltip().bindTooltip(nomAffiche(lieu), { direction: 'top' });
+}
+
+/**
+ * Rattache un lieu au groupe voisin de même thématique, ou en fait un meneur.
+ * À appeler APRÈS `flagDuplicate` : un lieu déjà masqué comme doublon ne doit
+ * pas devenir meneur, sinon tout son groupe disparaîtrait avec lui.
+ */
+function grouper(lieu) {
+  const regle = GROUPES[lieu.kind];
+  if (!regle || lieu.dupPicnic) return;
+  if (typeof lieu.lat !== 'number' || typeof lieu.lon !== 'number') return;
+
+  const i = Math.floor(lieu.lat / GROUPE_CELL), j = Math.floor(lieu.lon / GROUPE_CELL);
+  for (let di = -1; di <= 1; di++) {
+    for (let dj = -1; dj <= 1; dj++) {
+      const cellule = groupeGrid.get(`${lieu.kind}|${i + di}:${j + dj}`);
+      if (!cellule) continue;
+      for (const meneur of cellule) {
+        if (metersBetween(lieu.lat, lieu.lon, meneur.lat, meneur.lon) > regle.rayon) continue;
+        const g = meneur.groupe;
+        g.n++; g.sommeLat += lieu.lat; g.sommeLon += lieu.lon;
+        g.lat = g.sommeLat / g.n; g.lon = g.sommeLon / g.n;
+        lieu.groupeMasque = true;
+        majMeneur(meneur);
+        return;
+      }
+    }
+  }
+  lieu.groupe = { n: 1, sommeLat: lieu.lat, sommeLon: lieu.lon, lat: lieu.lat, lon: lieu.lon };
+  const k = `${lieu.kind}|${i}:${j}`;
+  const cellule = groupeGrid.get(k);
+  if (cellule) cellule.push(lieu); else groupeGrid.set(k, [lieu]);
+}
+
 /** Crée (sans l'ajouter au cluster) le marker d'un lieu et l'indexe. */
 function createMarkerFor(lieu) {
   if (typeof lieu.lat !== 'number' || typeof lieu.lon !== 'number') return null;
+  // Un meneur de groupe s'affiche au barycentre de ses membres, pas sur sa
+  // propre coordonnée.
+  const pos = lieu.groupe ? [lieu.groupe.lat, lieu.groupe.lon] : [lieu.lat, lieu.lon];
   // pique-nique.info → épingle « table » ; station-service → ambre ; reste → bleue.
   const icon = iconFor(lieu);
-  const marker = icon ? L.marker([lieu.lat, lieu.lon], { icon }) : L.marker([lieu.lat, lieu.lon]);
+  const marker = icon ? L.marker(pos, { icon }) : L.marker(pos);
   marker.lieu = lieu;
   // Largeur fixée : la galerie s'accroche sur la largeur de la piste, qui doit
   // donc être stable (sinon le snap tombe entre deux photos).
@@ -720,7 +873,7 @@ function addLieux(newLieux) {
     if (loadedIds.has(l.id)) continue;   // doublon à l'intérieur du lot
     loadedIds.add(l.id);
     lieux.push(l);
-    if (isOsmLieu(l)) flagDuplicate(l);
+    if (isOsmLieu(l)) { flagDuplicate(l); grouper(l); }
     const m = createMarkerFor(l);
     if (m && passesFilters(l)) freshMarkers.push(m);
   }
@@ -729,27 +882,188 @@ function addLieux(newLieux) {
 }
 
 // --- Chargement par bbox des pseudo-aires OSM (potentiellement 50k+) ---
-const OSM_MIN_ZOOM = 11;          // en-deçà : trop de points → on ne charge pas l'OSM
+// Zoom à partir duquel on charge les lieux un par un ; en deçà, ce sont les
+// agrégats (`loadClusters`) qui occupent le terrain. Relevé de 11 à 14 depuis
+// que la base couvre l'Europe : à 8 km de côté (zoom 11) une cellule d'agrégat
+// reste parfaitement lisible, alors qu'une bbox de ce zoom peut renvoyer
+// plusieurs milliers de points sur une région dense. L'agrégation, elle, coûte
+// 60 ms au zoom 11 et 10 ms au zoom 13.
+const OSM_MIN_ZOOM = 14;
 let lastOsmBbox = null;           // dernière emprise chargée (évite les refetch inutiles)
+let osmAbort = null;              // requête bbox en vol, annulée par la suivante
+// Délai d'attente avant d'interroger le serveur après un déplacement : le temps
+// qu'une rafale de zoom/pan se termine, pour ne payer que la vue d'arrivée.
+const AGG_DEBOUNCE = 300;
 
 const bboxStr = (b) => [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((x) => x.toFixed(5)).join(',');
 const bboxContains = (o, b) =>
   o && b.getWest() >= o.w && b.getSouth() >= o.s && b.getEast() <= o.e && b.getNorth() <= o.n;
 
+/* --- Témoin de chargement ------------------------------------------------ */
+// Les lieux arrivent par requêtes successives (bbox, agrégats, couloir
+// d'itinéraire) : sans témoin, une carte encore vide ne se distingue pas d'une
+// carte sans rien à montrer. Un compteur plutôt qu'un booléen — plusieurs
+// chargements se chevauchent (points + agrégats au franchissement du seuil de
+// zoom) et le premier terminé éteindrait le témoin des autres.
+// Le délai d'allumage évite le clignotement des réponses instantanées (cache).
+const LOAD_DELAI = 200;
+let chargesEnCours = 0;
+let loadTimer = null;
+
+function majTemoin() {
+  const el = $('loadIndicator');
+  if (!el) return;
+  if (chargesEnCours > 0) {
+    if (el.hidden && !loadTimer) loadTimer = setTimeout(() => { loadTimer = null; el.hidden = false; }, LOAD_DELAI);
+  } else {
+    clearTimeout(loadTimer); loadTimer = null;
+    el.hidden = true;
+  }
+}
+function debutCharge() { chargesEnCours++; majTemoin(); }
+function finCharge() { chargesEnCours = Math.max(0, chargesEnCours - 1); majTemoin(); }
+
+/** `fetch` JSON compté par le témoin ; `null` si la requête est abandonnée. */
+async function fetchLieux(url, signal) {
+  debutCharge();
+  try {
+    return await fetch(url, { signal }).then((r) => r.json());
+  } finally {
+    finCharge();
+  }
+}
+
+/* --- Agrégats : les lieux hors pique-nique.info aux vues larges ----------- */
+// En deçà d'OSM_MIN_ZOOM on ne peut pas charger les points (un million en base),
+// mais on ne peut pas non plus ne rien montrer : hors de France et de Belgique,
+// les seules zones couvertes par pique-nique.info, la carte était vide au moindre
+// dézoom. Le serveur renvoie donc des COMPTES par cellule (`/api/lieux/clusters`)
+// que l'on dessine comme des pastilles cliquables.
+const aggGroup = L.layerGroup().addTo(map);
+let lastAggKey = null;
+let aggTimer = null;              // rafraîchissement différé (coalesce les rafales)
+let aggAbort = null;              // requête en vol, annulée dès qu'une plus récente part
+
+// Épingle bleue Leaflet par défaut, la même que celle dont markercluster
+// habillait déjà ses groupes : un agrégat doit se lire comme un agrégat, où
+// qu'il soit. Le compte va dans l'infobulle et non dans l'épingle — inscrit
+// dessus, il fabriquait des pastilles de tailles inégales qui se chevauchaient
+// et masquaient le fond de carte.
+const AGG_ICON = new L.Icon.Default();
+
+/**
+ * Aligne les agrégats sur l'état courant. Point d'entrée unique : le nettoyage
+ * (trajet tracé, zoom repassé au-dessus du seuil) est immédiat, le chargement
+ * est différé de `AGG_DEBOUNCE` et coalescé.
+ *
+ * Ce délai n'est pas un confort : au boot, la restauration de `?lat/lon/z`
+ * passe par un `setView` animé qui ne publie le nouveau zoom qu'à la frame
+ * suivante. Un appel immédiat partait donc sur la vue par défaut (France
+ * entière au zoom 6) et le `moveend` de l'animation en déclenchait un second
+ * sur la vue demandée — deux requêtes d'agrégats pour un seul chargement de
+ * page, dont la première ne servait à rien. Même mécanique au zoom/dézoom
+ * rapide, où chaque cran empilait sa requête.
+ */
+function syncClusters() {
+  // Un trajet est tracé → PAS d'agrégats. Ils sont comptés côté serveur sur une
+  // simple grille et n'ont aucune notion du couloir : ils afficheraient des
+  // épingles à Orléans ou à Genève pour un Metz → Vareilles, exactement ce que
+  // le filtre d'itinéraire sert à écarter. Les aires du trajet, elles, sont
+  // chargées une par une par `loadOsmForRoute`, quel que soit le zoom.
+  if (map.getZoom() >= OSM_MIN_ZOOM || selectedRouteLine) {
+    cancelClusters();
+    aggGroup.clearLayers();
+    // La clé est remise à zéro même quand le groupe était déjà vide : sinon un
+    // abandon (ci-dessous) laisse la clé de la vue courante en place et plus
+    // rien ne se redessine quand le trajet est effacé.
+    lastAggKey = null;
+    return;
+  }
+  clearTimeout(aggTimer);
+  aggTimer = setTimeout(loadClusters, AGG_DEBOUNCE);
+}
+
+/** Annule un rafraîchissement programmé et la requête éventuellement en vol. */
+function cancelClusters() {
+  clearTimeout(aggTimer);
+  aggTimer = null;
+  if (aggAbort) { aggAbort.abort(); aggAbort = null; }
+}
+
+/** Charge et dessine les agrégats de la vue (en deçà du zoom des points). */
+async function loadClusters() {
+  aggTimer = null;
+  const z = map.getZoom();
+  if (z >= OSM_MIN_ZOOM || selectedRouteLine) { cancelClusters(); aggGroup.clearLayers(); lastAggKey = null; return; }
+  const b = map.getBounds();
+  const eq = [...activeEq].sort().join(',');
+  // Les agrégats doivent suivre les MÊMES filtres que les épingles, sans quoi
+  // ils annoncent des lieux que la carte n'affichera pas une fois zoomée.
+  const note = noteFilter ? `&note_min=${noteFilter.min}&note_max=${noteFilter.max}` : '';
+  // Aux zooms larges le serveur répond la grille du monde entier : la clé peut
+  // ignorer l'emprise, donc se déplacer ne redéclenche aucune requête.
+  const cle = `${z}|${eq}|${note}|${z <= 7 ? 'monde' : bboxStr(b)}`;
+  if (cle === lastAggKey) return;
+  lastAggKey = cle;
+  // Une requête plus récente prend la main : la précédente est abandonnée pour
+  // de bon (le serveur ne la calcule plus), pas seulement ignorée à l'arrivée.
+  if (aggAbort) aggAbort.abort();
+  const ctrl = aggAbort = new AbortController();
+
+  const url = `/api/lieux/clusters?zoom=${z}&bbox=${bboxStr(b)}` +
+    `&source=${LAZY_SOURCE_PARAM}${eq ? `&eq=${encodeURIComponent(eq)}` : ''}${note}`;
+  try {
+    const data = await fetchLieux(url, ctrl.signal);
+    if (ctrl !== aggAbort) return;                   // doublée pendant l'attente
+    aggAbort = null;
+    // Le garde-fou du haut est testé AVANT l'attente : au boot, cet appel part
+    // pendant que l'itinéraire de l'URL est encore chez OSRM, et l'effacement
+    // fait par `updateMarkers()` à son arrivée serait annulé ici. On revalide
+    // donc l'état après la réponse — trajet tracé ou zoom repassé au-dessus du
+    // seuil, on jette la réponse.
+    if (map.getZoom() >= OSM_MIN_ZOOM || selectedRouteLine) { lastAggKey = null; return; }
+    aggGroup.clearLayers();
+    for (const c of data.clusters || []) {
+      L.marker([c.lat, c.lon], { icon: AGG_ICON, zIndexOffset: -500 })
+        .bindTooltip(`${c.n.toLocaleString('fr')} lieux — cliquez pour zoomer`, { direction: 'top' })
+        // Le clic zoome sur la cellule : c'est le seul moyen d'atteindre les
+        // points, qui ne se chargent qu'à partir d'OSM_MIN_ZOOM.
+        .on('click', () => map.setView([c.lat, c.lon], Math.max(z + 3, OSM_MIN_ZOOM)))
+        .addTo(aggGroup);
+    }
+  } catch (err) {
+    // Une requête abandonnée n'est pas un échec : la suivante est déjà partie,
+    // et c'est elle qui porte la clé courante — on ne touche donc à rien.
+    if (ctrl.signal.aborted) return;
+    console.warn('Chargement des agrégats échoué', err);
+    lastAggKey = null;
+  }
+}
+
 /** Charge les pseudo-aires OSM de la vue courante (au-delà du zoom seuil). */
 async function loadOsmForView() {
-  if (map.getZoom() < OSM_MIN_ZOOM) return;      // vue trop large : pique-nique seules
+  if (map.getZoom() < OSM_MIN_ZOOM) return;      // vue trop large : agrégats seuls
   const b = map.getBounds();
   if (bboxContains(lastOsmBbox, b)) return;      // déjà couvert par un chargement précédent
   lastOsmBbox = { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() };
+  // Même politique que les agrégats : la vue précédente n'intéresse plus
+  // personne, sa requête est annulée plutôt que laissée courir.
+  if (osmAbort) osmAbort.abort();
+  const ctrl = osmAbort = new AbortController();
   try {
-    const data = await fetch(`/api/lieux?source=${LAZY_SOURCE_PARAM}&bbox=${bboxStr(b)}`).then((r) => r.json());
+    const data = await fetchLieux(`/api/lieux?source=${LAZY_SOURCE_PARAM}&bbox=${bboxStr(b)}`, ctrl.signal);
+    if (ctrl !== osmAbort) return;
+    osmAbort = null;
     addLieux(data.lieux || []);
   } catch (err) {
+    if (ctrl.signal.aborted) return;             // la requête suivante a pris la main
     console.warn('Chargement OSM (bbox) échoué', err);
     lastOsmBbox = null;                          // autorise un nouvel essai au prochain déplacement
   }
 }
+// Déclaré ici, après `AGG_DEBOUNCE` et `loadOsmForView` : `refreshView()` n'est
+// appelé qu'au boot, mais cette ligne-ci s'exécute à l'évaluation du module.
+const scheduleOsmForView = debounce(loadOsmForView, AGG_DEBOUNCE);
 
 /** Charge les pseudo-aires OSM le long d'un itinéraire (couloir hors écran). */
 async function loadOsmForRoute(line) {
@@ -758,7 +1072,7 @@ async function loadOsmForRoute(line) {
   const padLat = distKm / 111, padLon = distKm / 65;
   const bbox = [w - padLon, s - padLat, e + padLon, n + padLat].map((x) => x.toFixed(5)).join(',');
   try {
-    const data = await fetch(`/api/lieux?source=${LAZY_SOURCE_PARAM}&bbox=${bbox}`).then((r) => r.json());
+    const data = await fetchLieux(`/api/lieux?source=${LAZY_SOURCE_PARAM}&bbox=${bbox}`);
     if (addLieux(data.lieux || [])) { recomputeRouteCandidates(); updateMarkers(); }
   } catch (err) {
     console.warn('Chargement OSM (itinéraire) échoué', err);
@@ -770,6 +1084,8 @@ function passesFilters(lieu) {
   if (isVia(lieu.id)) return true;
   // Aire de jeux OSM doublonnant une aire pique-nique.info : pas de 2e épingle.
   if (lieu.dupPicnic) return false;
+  // Membre d'un groupe : c'est le meneur qui porte l'épingle, au barycentre.
+  if (lieu.groupeMasque) return false;
   // Toggle « voir les lieux à proximité » : sur un trajet, ne garder que les étapes.
   if (selectedRouteLine && !showNearby) return false;
   // Équipements (AND) — test bon marché
@@ -781,7 +1097,7 @@ function passesFilters(lieu) {
     if (lieu.note_avg == null) return false;
     if (lieu.note_avg < noteFilter.min || lieu.note_avg > noteFilter.max) return false;
   }
-  // Itinéraire (I10/I11) : appartenance au couloir pré-calculé (O(1)), pas de
+  // Itinéraire (I10) : appartenance au couloir pré-calculé (O(1)), pas de
   // calcul turf par marker → les filtres d'attributs restent instantanés.
   if (routeCandidateIds && !routeCandidateIds.has(lieu.id)) return false;
   return true;
@@ -789,32 +1105,23 @@ function passesFilters(lieu) {
 
 /**
  * Recalcule l'ensemble des lieux du couloir de l'itinéraire (à ≤ distKm de la
- * ligne, ou du point temporel). Coûteux mais appelé uniquement quand le trajet,
- * la distance ou le filtre temporel changent — jamais sur un simple toggle de
- * filtre. Pré-filtre par bounding-box + ligne simplifiée pour aller vite.
+ * ligne). Coûteux mais appelé uniquement quand le trajet ou la distance
+ * changent — jamais sur un simple toggle de filtre. Pré-filtre par
+ * bounding-box + ligne simplifiée pour aller vite.
  */
 function recomputeRouteCandidates() {
   if (!selectedRouteLine) { routeCandidateIds = null; return; }
   const ids = new Set();
-
-  if (temporalPoint) {
-    const tp = turf.point([temporalPoint.lon, temporalPoint.lat]);
-    for (const l of lieux) {
-      if (typeof l.lat !== 'number') continue;
-      if (turf.distance(turf.point([l.lon, l.lat]), tp, { units: 'kilometers' }) <= distKm) ids.add(l.id);
-    }
-  } else {
-    const line = simplifiedRouteLine || selectedRouteLine;
-    const [minLon, minLat, maxLon, maxLat] = turf.bbox(line);
-    const padLat = distKm / 111;           // ~ km par degré de latitude
-    const padLon = distKm / 65;            // marge généreuse en longitude (France ~74)
-    for (const l of lieux) {
-      if (typeof l.lat !== 'number') continue;
-      if (l.lon < minLon - padLon || l.lon > maxLon + padLon ||
-          l.lat < minLat - padLat || l.lat > maxLat + padLat) continue; // rejet bbox bon marché
-      if (turf.pointToLineDistance(turf.point([l.lon, l.lat]), line, { units: 'kilometers' }) <= distKm) {
-        ids.add(l.id);
-      }
+  const line = simplifiedRouteLine || selectedRouteLine;
+  const [minLon, minLat, maxLon, maxLat] = turf.bbox(line);
+  const padLat = distKm / 111;           // ~ km par degré de latitude
+  const padLon = distKm / 65;            // marge généreuse en longitude (France ~74)
+  for (const l of lieux) {
+    if (typeof l.lat !== 'number') continue;
+    if (l.lon < minLon - padLon || l.lon > maxLon + padLon ||
+        l.lat < minLat - padLat || l.lat > maxLat + padLat) continue; // rejet bbox bon marché
+    if (turf.pointToLineDistance(turf.point([l.lon, l.lat]), line, { units: 'kilometers' }) <= distKm) {
+      ids.add(l.id);
     }
   }
   routeCandidateIds = ids;
@@ -837,6 +1144,11 @@ function updateMarkers() {
     if (marker && passesFilters(lieu)) visible.push(marker);
   }
   addMarkers(visible);
+  // Les agrégats suivent l'état du trajet : ils disparaissent dès qu'un
+  // itinéraire est tracé et reviennent quand on l'efface. Sans cet appel, il
+  // fallait attendre un déplacement de carte pour que ça se voie. L'effacement
+  // est immédiat, seul le rechargement est différé.
+  syncClusters();
   if (reopenId) { pendingReopenId = reopenId; reopenPopup(reopenId); }
 }
 
@@ -925,8 +1237,8 @@ function buildPopupHTML(lieu) {
 
   el.innerHTML = `
     <div class="popup-title">${detail
-      ? `<a href="${detail}" target="_blank" rel="noopener">${escapeHtml(lieu.nom)}</a>`
-      : escapeHtml(lieu.nom)}</div>
+      ? `<a href="${detail}" target="_blank" rel="noopener">${escapeHtml(nomAffiche(lieu))}</a>`
+      : escapeHtml(nomAffiche(lieu))}</div>
     ${badge}
     ${photo}
     ${eq}
@@ -1325,10 +1637,14 @@ function renderEtapeRecap(route) {
   const box = $('etapeRecap');
   if (!route) { box.hidden = true; return; }
   const f = DURATION_FACTOR();
-  let html = `<div class="recap-total">Total : ${fmtKm(route.distance)} · ${fmtDuration(route.duration * f)}</div>`;
+  // Le total inclut l'arrêt forfaitaire à chaque étape : c'est le temps du
+  // voyage, pas celui du volant — et c'est ce que racontent déjà les jalons.
+  const pauses = (route.legs ? Math.max(0, route.legs.length - 1) : viaLieux.length) * PAUSE_ETAPE;
+  let html = `<div class="recap-total">Total : ${fmtKm(route.distance)} · ${fmtDuration(route.duration * f + pauses)}` +
+    (pauses ? ` <span class="recap-pause">dont ${fmtDuration(pauses)} d’arrêt</span>` : '') + '</div>';
   if (viaLieux.length && baseRoute && baseRouteKey === baseKey()) {
     const dKm = route.distance - baseRoute.distance;
-    const dSec = (route.duration - baseRoute.duration) * f;
+    const dSec = (route.duration - baseRoute.duration) * f + pauses;
     const n = viaLieux.length;
     html += `<div class="recap-delta">${fmtDeltaKm(dKm)} · ${fmtDeltaDuration(dSec)} ` +
       `pour ${n > 1 ? `les ${n} étapes` : 'l’étape'} (trajet direct : ` +
@@ -1448,7 +1764,11 @@ function photonLabel(p) {
 function localSearch(q) {
   const n = normaliser(q);
   return lieux
-    .filter((l) => !l.dupPicnic && normaliser(l.nom).includes(n))
+    // Un nom DÉRIVÉ (fabriqué à partir du toponyme voisin, `nom_source:'toponyme'`)
+    // s'affiche mais ne se cherche pas : proposer « Table de pique-nique du Parc
+    // de l'Arsenal » ferait chercher un lieu qui n'existe sous ce nom nulle part.
+    .filter((l) => !l.dupPicnic && !l.groupeMasque && l.nom_source !== 'toponyme' &&
+      normaliser(l.nom).includes(n))
     .slice(0, 5)
     .map((l) => ({ type: 'lieu', id: l.id, lat: l.lat, lon: l.lon, label: l.nom }));
 }
@@ -1573,9 +1893,15 @@ async function validateFreeText(q) {
     showMarker(marker);
     return;
   }
-  // Fallback Nominatim (France).
+  // Repli Nominatim. PAS de `countrycodes` : la carte couvre l'Europe, et un
+  // filtre France faisait répondre « Ville non trouvée » sur Esch-sur-Sûre.
+  // `viewbox` (sans `bounded`) privilégie simplement ce que l'utilisateur
+  // regarde, sans exclure le reste.
   try {
-    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&countrycodes=fr&limit=1`;
+    const b = map.getBounds();
+    const vb = [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((n) => n.toFixed(4)).join(',');
+    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}` +
+      `&format=json&limit=1&viewbox=${vb}`;
     const d = await fetch(url).then((r) => r.json());
     if (d && d.length) {
       const lat = parseFloat(d[0].lat), lon = parseFloat(d[0].lon);
@@ -1659,18 +1985,16 @@ document.querySelectorAll('input[name="travelMode"]').forEach((r) => {
 $('toggleTime').addEventListener('click', (e) => {
   e.preventDefault();
   $('timeFields').hidden = !$('timeFields').hidden;
-  updateDistLabel();
+  // Masquer le champ, c'est renoncer à l'heure de départ : les jalons repassent
+  // au temps écoulé (et inversement), et le résumé perd sa mention.
+  onTimeChange();
 });
 $('startTime').addEventListener('change', onTimeChange);
-$('targetTime').addEventListener('change', onTimeChange);
-function timeEnabled() {
-  return !$('timeFields').hidden && $('startTime').value && $('targetTime').value;
-}
 function onTimeChange() {
-  computeTemporal();
-  updateDistLabel();
-  recomputeRouteCandidates();
-  updateMarkers();
+  // L'heure de départ ne sert plus qu'à dater les jalons du trajet (« il sera
+  // 12:00 ici ») et à compléter le résumé replié : rien à refiltrer.
+  if (routes.length) renderHourMarks(routes[selectedRouteIndex]);
+  updateItinSummary();
   syncURL();
 }
 
@@ -1690,9 +2014,7 @@ $('distSlider').addEventListener('input', () => {
   syncURL();
 });
 function updateDistLabel() {
-  let txt = `Aires à moins de ${distKm} km`;
-  if (timeEnabled()) txt += ` de ma position à ${$('targetTime').value}`;
-  $('distLabel').textContent = txt;
+  $('distLabel').textContent = `Aires à moins de ${distKm} km`;
 }
 
 // I7 — bouton itinéraire.
@@ -1704,8 +2026,12 @@ $('btnRoute').addEventListener('click', () => {
 /* --------------------------- OSRM -------------------------------------- */
 async function osrm(profile, coords) {
   try {
+    // `annotations=duration` : la durée de CHAQUE segment de la géométrie, ce qui
+    // donne la vitesse réelle tronçon par tronçon (autoroute vs départementale)
+    // et permet de poser les jalons horaires au bon endroit. +18 % de charge utile
+    // sur un Vareilles → Le Conquet (409 → 483 ko), le seul prix à payer.
     const url = `https://router.project-osrm.org/route/v1/${profile}/${coords}` +
-      `?overview=full&geometries=geojson&alternatives=true&steps=false`;
+      `?overview=full&geometries=geojson&alternatives=true&steps=false&annotations=duration`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const d = await res.json();
@@ -1760,7 +2086,10 @@ function updateItinSummary() {
   const modeLabel = travelMode === 'bike' ? '🚲 Vélo' : '🚗 Voiture';
   let sub = `${modeLabel} · aires à moins de ${distKm} km`;
   if (viaLieux.length) sub += ` · ${viaLieux.length} étape${viaLieux.length > 1 ? 's' : ''}`;
-  if (timeEnabled()) sub += ` · départ ${$('startTime').value}`;
+  // L'heure de départ est ce qui date les jalons du tracé : elle doit rester
+  // lisible une fois le formulaire replié, sans quoi les pastilles « 12:00 »
+  // n'ont plus d'origine affichée nulle part.
+  if (departMinutes() != null) sub += ` · départ ${$('startTime').value}`;
   $('summarySub').textContent = sub;
 }
 function collapseItinForm() {
@@ -1774,8 +2103,8 @@ function expandItinForm() {
 }
 $('btnEditItin').addEventListener('click', expandItinForm);
 
-// Efface l'itinéraire en cours et « vide » la carte (retire le tracé, le filtre
-// couloir, le marqueur temporel) → toutes les aires réapparaissent.
+// Efface l'itinéraire en cours et « vide » la carte (retire le tracé, les
+// jalons horaires, le filtre couloir) → toutes les aires réapparaissent.
 function clearItinerary() {
   fromPt = null; toPt = null;
   $('fromInput').value = ''; $('toInput').value = '';
@@ -1786,13 +2115,12 @@ function clearItinerary() {
   renderEtapes();        // masque la liste (plus de trajet)
   routeLayers.forEach((l) => map.removeLayer(l));
   routeLayers = [];
+  hourGroup.clearLayers();
   routes = [];
   selectedRouteIndex = 0;
   selectedRouteLine = null;
   simplifiedRouteLine = null;
   routeCandidateIds = null;
-  if (temporalMarker) { map.removeLayer(temporalMarker); temporalMarker = null; }
-  temporalPoint = null;
   etapeCache.clear();
   $('routeList').innerHTML = '';
   updateEndpointMarkers();   // retire le rond de départ et le drapeau d'arrivée
@@ -1800,12 +2128,141 @@ function clearItinerary() {
   $('shareResult').hidden = true;
   // Le trajet effacé, le lien court existant ne doit plus être réutilisé : un
   // nouveau partage créera un nouveau code (l'ancien garde son contenu).
-  shareId = null; shareToken = null; lastPushedQuery = null;
+  shareId = null; shareToken = null; lastPushedQuery = null; shareMode = 'lecture';
   expandItinForm();   // repli du résumé → formulaire vide
   updateMarkers();    // plus de filtre couloir : toutes les aires réapparaissent
   syncURL();
 }
 $('btnClearItin').addEventListener('click', clearItinerary);
+
+/* --------------------------- Chronologie du trajet --------------------- */
+// Une étiquette posée sur le tracé à chaque heure de voyage : « 1 h », « 2 h »…
+// ou l'heure qu'il sera dès qu'une heure de départ est renseignée.
+// Le placement suit la durée réelle de chaque segment (`annotation.duration`) et
+// non la distance : deux heures de nationale ne couvrent pas la même longueur
+// que deux heures d'autoroute. Mesuré sur un Vareilles → Le Conquet, la première
+// heure fait 68 km et la sixième 96 ; un jalon posé au prorata des kilomètres
+// tombait 21 km trop loin dès la première heure.
+const hourGroup = L.layerGroup().addTo(map);
+const HEURE = 3600;
+// Arrêt forfaitaire à chaque étape : on ne fait pas que passer devant un lieu de
+// pique-nique, on s'y arrête. Sans ce décompte, tous les jalons postérieurs à
+// une étape annonceraient une demi-heure trop tôt.
+const PAUSE_ETAPE = 30 * 60;
+
+/** Heure de départ saisie (minutes depuis minuit), ou null. */
+function departMinutes() {
+  return !$('timeFields').hidden && $('startTime').value ? toMin($('startTime').value) : null;
+}
+/** Secondes depuis minuit → « HH:MM » (le lendemain repasse à 00:00). */
+function fmtHeure(sec) {
+  const m = Math.round(sec / 60) % (24 * 60);
+  return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
+
+/**
+ * Chronologie du tracé : à chaque instant du voyage (temps AFFICHÉ, facteur
+ * `DURATION_FACTOR` et pauses compris) correspond une position sur la ligne.
+ * `cum[i]` est l'instant d'arrivée au point i ; une pause s'écoule *avant* de
+ * quitter le point (d'où la soustraction dans `at`), sinon elle serait étalée le
+ * long du segment suivant et l'étape défilerait pendant l'arrêt.
+ * @returns {{total:number, at:(sec:number)=>{lat:number,lon:number}}|null}
+ */
+function routeChrono(route) {
+  const coords = route?.geometry?.coordinates || [];
+  const legs = route?.legs || [];
+  if (coords.length < 2) return null;
+  const roule = route.duration * DURATION_FACTOR();
+
+  // Poids de chaque segment de la géométrie. `annotation.duration` donne la
+  // vitesse réelle tronçon par tronçon ; les legs se suivent en partageant leur
+  // point de jonction (nœuds = annotation + 1), donc la concaténation s'aligne
+  // exactement sur `coords`. À défaut d'annotations : la longueur, c'est-à-dire
+  // une vitesse constante.
+  const annote = legs.length > 0 && legs.every((l) => l.annotation?.duration);
+  let poids = [];
+  if (annote) for (const l of legs) poids = poids.concat(l.annotation.duration);
+  if (poids.length !== coords.length - 1) {
+    poids = coords.slice(1).map((c, i) => Math.hypot(c[0] - coords[i][0], c[1] - coords[i][1]));
+  }
+  // La somme des segments est un peu inférieure à `route.duration` (pénalités de
+  // virage et de waypoint, comptées hors segment) : on la remet à l'échelle du
+  // total annoncé, sans quoi le dernier jalon dériverait de quelques kilomètres.
+  const somme = poids.reduce((a, b) => a + b, 0);
+  const echelle = somme > 0 ? roule / somme : 0;
+
+  const arrets = indexEtapes(legs, poids, annote && poids.length === coords.length - 1);
+  const cum = new Float64Array(coords.length);
+  for (let i = 0; i < coords.length - 1; i++) {
+    cum[i + 1] = cum[i] + (arrets.has(i) ? PAUSE_ETAPE : 0) + poids[i] * echelle;
+  }
+  const total = cum[coords.length - 1];
+
+  const pointAt = (i, t) => ({ lat: coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t,
+                               lon: coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t });
+  return {
+    total,
+    pauses: arrets.size * PAUSE_ETAPE,
+    at(sec) {
+      const n = coords.length;
+      if (!(sec > 0)) return { lat: coords[0][1], lon: coords[0][0] };
+      if (sec >= total) return { lat: coords[n - 1][1], lon: coords[n - 1][0] };
+      let lo = 0, hi = n - 1;
+      while (lo + 1 < hi) { const m = (lo + hi) >> 1; if (cum[m] <= sec) lo = m; else hi = m; }
+      const pause = arrets.has(lo) ? PAUSE_ETAPE : 0;
+      const roulage = cum[lo + 1] - cum[lo] - pause;
+      // Pendant la pause on reste sur place (fraction 0), puis on repart.
+      const t = roulage > 0 ? Math.min(1, Math.max(0, (sec - cum[lo] - pause) / roulage)) : 0;
+      return pointAt(lo, t);
+    },
+  };
+}
+
+/** Index, dans la géométrie, des points où se trouve une étape (fin de leg). */
+function indexEtapes(legs, poids, annote) {
+  const idx = new Set();
+  if (legs.length < 2) return idx;
+  if (annote) {
+    let off = 0;
+    for (let k = 0; k < legs.length - 1; k++) { off += legs[k].annotation.duration.length; idx.add(off); }
+    return idx;
+  }
+  // Repli sans annotations : l'étape est placée au prorata des longueurs de leg.
+  const total = poids.reduce((a, b) => a + b, 0);
+  const distTot = legs.reduce((s, l) => s + l.distance, 0) || 1;
+  const seuils = [];
+  let acc = 0;
+  for (let k = 0; k < legs.length - 1; k++) { acc += legs[k].distance; seuils.push((acc / distTot) * total); }
+  let cumul = 0, k = 0;
+  for (let i = 0; i < poids.length && k < seuils.length; i++) {
+    cumul += poids[i];
+    if (cumul >= seuils[k]) { idx.add(i + 1); k++; }
+  }
+  return idx;
+}
+
+function renderHourMarks(route) {
+  hourGroup.clearLayers();
+  if (!route) return;
+  const ch = routeChrono(route);
+  if (!ch || ch.total < HEURE) return;
+  const depart = departMinutes();
+  for (let t = HEURE; t < ch.total; t += HEURE) {
+    const p = ch.at(t);
+    // Heure de départ connue → l'heure qu'il sera ; sinon le temps écoulé.
+    const texte = depart == null ? `${t / HEURE} h` : fmtHeure(depart * 60 + t);
+    L.marker([p.lat, p.lon], {
+      // Non interactif : un clic doit continuer d'atteindre le tracé (qui change
+      // d'alternative) ou la carte, jamais l'étiquette.
+      interactive: false,
+      icon: L.divIcon({
+        className: 'hour-mark',
+        html: `<div class="hour-pill">${texte}</div>`,
+        iconSize: [0, 0],          // la pastille se centre elle-même en CSS
+      }),
+    }).addTo(hourGroup);
+  }
+}
 
 function drawRoutes() {
   routeLayers.forEach((l) => map.removeLayer(l));
@@ -1835,43 +2292,18 @@ function selectRoute(i, fit) {
   routeLegsKey = etapesKey();
   renderEtapes();
   selectedRouteLine = turf.lineString(r.geometry.coordinates);
+  renderHourMarks(r);        // jalons « 1 h, 2 h… » de l'alternative retenue
   updateEndpointMarkers();   // (après selectedRouteLine, dont il dépend)
   // Ligne simplifiée (tolérance ~0.003° ≈ 300 m) : divise par ~10-50 le nombre de
   // segments, donc autant le coût de pointToLineDistance, sans fausser un filtre ≥ 5 km.
   simplifiedRouteLine = turf.simplify(selectedRouteLine, { tolerance: 0.003, highQuality: false });
   if (fit) map.fitBounds(routeLayers[i].getBounds(), { padding: [40, 40] });
   renderRouteList();
-  computeTemporal();
   recomputeRouteCandidates();
   updateMarkers();
   syncURL();   // l'alternative choisie fait partie de l'état partageable
   // Charge les pseudo-aires OSM du couloir (souvent hors écran) puis recalcule.
   loadOsmForRoute(selectedRouteLine);
-}
-
-// I11 — filtre temporel : position estimée sur le trajet à l'heure cible.
-function computeTemporal() {
-  if (temporalMarker) { map.removeLayer(temporalMarker); temporalMarker = null; }
-  temporalPoint = null;
-  if (!timeEnabled() || !routes.length) return;
-
-  const r = routes[selectedRouteIndex];
-  const totalDur = r.duration * DURATION_FACTOR();
-  let elapsed = (toMin($('targetTime').value) - toMin($('startTime').value)) * 60;
-  if (elapsed < 0) elapsed += 24 * 3600;
-  const frac = totalDur > 0 ? Math.max(0, Math.min(1, elapsed / totalDur)) : 0;
-
-  const line = turf.lineString(r.geometry.coordinates);
-  const pt = turf.along(line, frac * (r.distance / 1000), { units: 'kilometers' });
-  const [lon, lat] = pt.geometry.coordinates;
-  temporalPoint = { lat, lon };
-  temporalMarker = L.marker([lat, lon], {
-    icon: L.divIcon({
-      className: 'time-marker',
-      html: `<div style="background:#111;color:#fff;padding:2px 6px;border-radius:8px;font-size:12px;white-space:nowrap">📍 ${$('targetTime').value}</div>`,
-      iconAnchor: [20, 10],
-    }),
-  }).addTo(map);
 }
 
 // I9 — lien Google Maps directions.
@@ -1889,6 +2321,10 @@ function updateMapsLink() {
     `&origin=${fromPt.lat},${fromPt.lon}&destination=${toPt.lat},${toPt.lon}${via}&travelmode=${tm}`;
 }
 $('btnShare').addEventListener('click', shareItinerary);
+// Bascule lecture / modification : le code court existe déjà à ce stade (le
+// bloc n'est visible qu'après un partage), il n'y a que le lien à recomposer.
+on('shareRead', 'click', () => { shareMode = 'lecture'; showShareLink(); });
+on('shareWrite', 'click', () => { shareMode = 'edition'; showShareLink(); });
 
 /* --------------------------- Feuille de route (impression) ------------- */
 /**
@@ -1956,11 +2392,17 @@ async function printItinerary() {
 }
 $('btnPrint').addEventListener('click', printItinerary);
 
-/* --------------------------- Panneau réduit (mobile) ------------------- */
-// Sur petit écran le panneau de recherche mange la carte : dès que le doigt la
-// touche (tap ou déplacement), il se réduit à une card minuscule — onglet actif
-// + résumé de ce qui est cherché + invite à la rouvrir.
+/* --------------------------- Panneau réduit ---------------------------- */
+// Le panneau de recherche mange la carte : dès qu'on la manipule (doigt sur
+// petit écran, déplacement à la souris sur grand), il se réduit à une card
+// minuscule — onglet actif + résumé de ce qui est cherché + invite à la rouvrir.
+// Le comportement était mobile seul ; il vaut désormais partout, la carte étant
+// l'objet de la page à toute largeur. Reste la différence d'amorce : sur petit
+// écran on démarre réduit, ailleurs le panneau s'ouvre et ne se referme qu'au
+// premier geste sur la carte (ou par le bouton dédié).
 const isMobileLayout = () => window.matchMedia('(max-width: 640px)').matches;
+// Pointeur fin = souris : « cliquez » plutôt que « touchez » dans l'invite.
+const isTouchLayout = () => window.matchMedia('(hover: none)').matches;
 let panelCollapsed = false;
 
 function miniSummaryText() {
@@ -1977,10 +2419,11 @@ function miniSummaryText() {
 function updateMiniPanel() {
   $('miniTitle').textContent = searchMode === 'itineraire' ? '🧭 Itinéraire' : '🔍 Lieu';
   $('miniSummary').textContent = miniSummaryText();
+  $('miniCta').textContent = `${isTouchLayout() ? 'Touchez' : 'Cliquez'} pour rouvrir la recherche`;
 }
 
 function setPanelCollapsed(on) {
-  if (on && (!isMobileLayout() || panelCollapsed)) return;
+  if (on === panelCollapsed) return;
   panelCollapsed = on;
   if (on) updateMiniPanel();
   $('panelMini').hidden = !on;
@@ -1989,12 +2432,16 @@ function setPanelCollapsed(on) {
 }
 
 $('panelMini').addEventListener('click', () => setPanelCollapsed(false));
+// Réduction à la demande : le geste sur la carte n'est pas toujours celui qu'on
+// veut faire pour dégager la vue (lire ce qu'il y a dessous, faire une capture).
+$('btnCollapsePanel').addEventListener('click', () => setPanelCollapsed(true));
 // `touchstart` couvre le simple appui comme le début d'un déplacement ; le
-// `dragstart` Leaflet rattrape les gestes qui démarrent sur un contrôle.
+// `dragstart` Leaflet rattrape les gestes qui démarrent sur un contrôle et
+// porte, à la souris, le déplacement de la carte. Toujours PAS `movestart` :
+// il se déclenche aussi sur un `setView` programmé (recherche, fitBounds), qui
+// replierait le panneau sans le moindre geste de l'utilisateur.
 map.getContainer().addEventListener('touchstart', () => setPanelCollapsed(true), { passive: true });
 map.on('dragstart', () => setPanelCollapsed(true));
-// Retour à une largeur desktop : la card réduite n'a plus lieu d'être.
-window.addEventListener('resize', () => { if (panelCollapsed && !isMobileLayout()) setPanelCollapsed(false); });
 
 /* --------------------------- Mode panneau ------------------------------ */
 function switchMode(mode) {
@@ -2176,6 +2623,11 @@ function restoreFromURL() {
 
   // Équipements (E3)
   p.getAll('eq').forEach((e) => activeEq.add(e));
+  // Sélection par défaut, uniquement sur une arrivée sans filtre explicite.
+  // Un permalien vers un lieu précis (`?lieu=`) y échappe : le lieu partagé
+  // serait masqué par un filtre que son auteur n'avait pas posé, et la popup
+  // attendue ne s'ouvrirait pas.
+  if (!p.has('eq') && !p.has('lieu')) activeEq.add(EQ_DEFAUT);
 
   // Itinéraire (I13)
   const parseCoord = (s) => {
@@ -2207,11 +2659,12 @@ function restoreFromURL() {
   const rIdx = parseInt(p.get('route'), 10);
   if (Number.isFinite(rIdx) && rIdx > 0) pendingRouteIndex = rIdx;
 
-  const start = p.get('start'), target = p.get('target');
-  if (start && target) {
+  // `?target` (l'ancien champ « Position à ») est ignoré : les liens partagés
+  // avant sa suppression restent valides, ils perdent juste ce paramètre.
+  const start = p.get('start');
+  if (start) {
     $('timeFields').hidden = false;
     $('startTime').value = start;
-    $('targetTime').value = target;
   }
   updateDistLabel();
   updateMapsLink();

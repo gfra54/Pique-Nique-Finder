@@ -21,6 +21,10 @@ export const config = {
   corsOrigin: process.env.CORS_ORIGIN || '*',
   // Nombre de reverse-proxies devant l'app (0 = exposition directe).
   trustProxy: toInt(process.env.TRUST_PROXY, 1),
+  // Origine publique du site, pour les URL ABSOLUES des cartes de partage :
+  // `og:image` avec un chemin relatif est ignoré par tous les robots. Vide =
+  // déduite de la requête, ce qui suppose un X-Forwarded-Proto correct.
+  publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
   adminToken: process.env.ADMIN_TOKEN || '',
   // File des photos à la demande (Redis + cron in-process).
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',

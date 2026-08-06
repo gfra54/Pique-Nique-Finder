@@ -1,35 +1,31 @@
-[x] il ny' a pas d'autocomplete sur le champs de texte de la recherche de lieu. je veux le meme qd ds les champs itineraires
-    → Fait. L'autocomplete fonctionnait déjà (Photon + lieux locaux) mais était
-      masqué : `#searchPanel { overflow: hidden }` coupait le menu déroulant quand
-      il débordait sous le panneau (champ Lieu, seul dans un panneau court).
-      overflow retiré + coins hauts du segmented control arrondis explicitement.
-      Bonus : code postal Photon dédupliqué (57000 au lieu de 57000;57050;57070).
 
-[x] harmonise toutes les barres/zones/card garde des angles arrondis mais plus
-    petit. retire les marges. le design de la barre de zoom, coins un peu plus arrondis
-    → Fait. Rail de filtres = barre à boutons collés (comme le zoom) : label
-      « FILTRES », marges et espacements supprimés ; coins 8px ; 1er/dernier bouton
-      arrondis, séparateurs 1px. Sélection = liseré vert + coche dans le coin
-      (à l'intérieur du bouton). Panneau recherche / popover note / résumé : rayon
-      10px et ombre unifiée (0 1px 6px), padding réduit.
+[x] l'epignle que tu dois mettre pour identifier un groupe de tables de picnic ne dois pas contenir le nombre, garde le fichier /home/renova/allweb/Pique-Nique-Finder/public/icons/marker-picnic.png
+    → `table-de-pique-nique` entre dans `KIND_ICONS` avec `marker-picnic.png`
+      (table isolée comme meneur de groupe). La goutte numérotée disparaît ; le
+      nombre reste dans le titre de la popup et dans l'infobulle du meneur.
 
-[x] il faut un bouton x pour retirer l'itinerair en cours et "vider" la map. pareil
-    sur la recherche de lieu
-    → Fait. Bouton ✕ dans le résumé d'itinéraire (à côté du crayon) : retire le
-      tracé, le filtre couloir, le marqueur temporel, vide les champs et la liste,
-      nettoie le permalink → toutes les aires réapparaissent. La croix × du champ
-      de recherche ferme aussi le popup ouvert (« vide » la carte).
+[x] qd je deplace la carte la card lieu/itineraie doit se reduire meme en destkop (a l'heure actuelle ca ne le fait qu'en mobile). ajoute un petit bouton icone avec titile en bas a droite de cette card pour activer cette réduciton a la demande
+    → `setPanelCollapsed()` n'est plus bridé au mobile (le `dragstart` Leaflet
+      porte le déplacement à la souris), + chevron `#btnCollapsePanel` en bas à
+      droite du panneau. Seul l'état d'amorce reste lié à la largeur : réduit
+      sous 640 px, ouvert au-dessus.
 
-[x] ajoute une card au dessus de la card de recherche, pour presenter le logo et la
-    tagline (logo en cours de creation, tagline: propose un truc)
-    → Fait. Nouvelle card #brandCard au-dessus du panneau de recherche (colonne
-      droite #rightStack). Logo réel intégré : public/logo.svg (line-art icône +
-      wordmark « PIQUE NIQUE FINDER »), affiché en hauteur 40px, tagline en dessous.
-      Tagline retenue : « Trouvez le spot parfait pour votre pique-nique ».
-      Alternatives possibles : « Toutes les aires de pique-nique de France » /
-      « Posez la nappe au bon endroit » / « Où pique-niquer en France ? ».
+[x] ajoute un indicateur de chargement quelque part (je sais pas ou, propose 3 idées)  si un chargement de lieux est en cours.
+    → témoin qui tourne en bas du rail de filtres (`#loadIndicator`), allumé
+      tant qu'une requête de lieux est en vol (compteur, pas booléen), après
+      200 ms pour ne pas clignoter sur une réponse déjà en cache.
 
-[ ] quand je filtre sur "abris" je ne vois aucun lieu
+[x] deux appels à /api/lieux/clusters à l'ouverture d'une URL avec ?lat/lon/z
+    (le premier sur la vue par défaut, France au zoom 6), et empilement des
+    appels au zoom/dézoom rapide.
+    → `refreshView()` est le point d'entrée unique du boot et du `moveend` ;
+      agrégats et bbox diffèrent leur requête de 300 ms (`syncClusters` /
+      `scheduleOsmForView`) — le `setView` animé ne publiant son zoom qu'à la
+      frame suivante, l'appel d'amorce et le `moveend` de l'animation se
+      rattrapent en une seule requête. Ce qui passe quand même est annulé par
+      `AbortController` (`aggAbort`, `osmAbort`) : le serveur cesse de calculer
+      une vue périmée au lieu de la calculer pour rien.
 
-[ ] il faut que les aires de jeu soit nommés "Aire de jeux de ..." du nom du lieu ou elle sont situées : nom du parc, ou au moins nom de la rue /home/renova/allweb/Pique-Nique-Finder/.tmp/Capture d'écran 2026-08-04 103013.png
-[ ] plusieurs table de picnic dans une meme zone ( 100m ) doivent etre fusionnées, avec une pin unique, au pluriel, située sur le centre de gravité de la forme délimitée par les tables /home/renova/allweb/Pique-Nique-Finder/.tmp/Capture d'écran 2026-08-04 103852.png 
+[x] par defaut le filtre table de picnic doit etre sélectionné
+    → `EQ_DEFAUT = 'Table & banc'`, appliqué quand l'URL ne porte aucun `eq`
+      (et pas de `?lieu=`, sinon le lieu partagé pourrait être masqué).

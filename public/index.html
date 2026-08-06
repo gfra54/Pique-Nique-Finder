@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Aires de pique-nique en France</title>
 
+  <!-- Icônes (générées par `node tools/build-favicon.js`). Chemins absolus :
+       la page est aussi servie sous /i/<code>. Le SVG passe en premier, les
+       navigateurs qui le comprennent ignorent le reste ; favicon.ico n'est pas
+       déclaré, il est demandé d'office à la racine. -->
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/icons/favicon-16.png" sizes="16x16" type="image/png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#15803d" />
+
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
@@ -20,6 +31,16 @@
     <button id="btnNote" class="tool-btn action-note" title="Filtrer par note">
       <span class="tool-ico">⭐</span><span id="noteBadge" class="badge" hidden></span>
     </button>
+    <!-- Témoin de chargement : allumé tant qu'une requête de lieux est en vol
+         (bbox, agrégats, couloir d'itinéraire). Pas un bouton : rien à cliquer. -->
+    <div id="loadIndicator" class="tool-btn load-ind" role="status" aria-live="polite"
+         title="Chargement des lieux en cours…" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+           stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3a9 9 0 1 0 9 9" />
+      </svg>
+      <span class="sr-only">Chargement des lieux en cours…</span>
+    </div>
     <!-- Popover note, ancré à droite du rail -->
     <div id="notePop" class="popover" hidden>
       <div class="pop-head">Filtrer par note</div>
@@ -43,12 +64,12 @@
 
     <!-- Panneau de recherche unifié à deux modes exclusifs (§6.1) -->
     <div id="searchPanel">
-    <!-- Version réduite (mobile) : affichée dès qu'on touche la carte, rouvre
-         le panneau au toucher. -->
+    <!-- Version réduite : affichée dès qu'on manipule la carte (toucher ou
+         déplacement souris), rouvre le panneau au clic. -->
     <button id="panelMini" class="panel-mini" hidden>
       <span id="miniTitle" class="mini-title">🔍 Lieu</span>
       <span id="miniSummary" class="mini-summary"></span>
-      <span class="mini-cta">Touchez pour rouvrir la recherche</span>
+      <span id="miniCta" class="mini-cta">Touchez pour rouvrir la recherche</span>
     </button>
 
     <div class="seg">
@@ -121,9 +142,6 @@
           <label class="time-label">Heure de départ
             <input id="startTime" type="time" />
           </label>
-          <label class="time-label">Position à
-            <input id="targetTime" type="time" />
-          </label>
         </div>
 
         <div class="slider-row">
@@ -175,8 +193,26 @@
       </div>
       <div id="shareResult" class="share-result" hidden>
         <input id="shareUrl" type="text" readonly />
+        <!-- Deux liens pour le même trajet : le code seul est en lecture, le
+             jeton d'écriture s'ajoute en paramètre pour ouvrir la modification. -->
+        <div class="share-modes">
+          <button type="button" id="shareRead" class="share-mode active">👁 Lecture seule</button>
+          <button type="button" id="shareWrite" class="share-mode">✏️ Modifiable</button>
+        </div>
         <div id="shareMsg" class="share-msg"></div>
       </div>
+    </div>
+
+    <!-- Repli à la demande : même effet qu'un geste sur la carte, sans avoir à
+         toucher la carte. Commun aux deux modes, donc hors des panel-body. -->
+    <div class="panel-foot">
+      <button id="btnCollapsePanel" class="icon-btn" title="Réduire ce panneau pour dégager la carte"
+              aria-label="Réduire ce panneau">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="18 15 12 9 6 15"></polyline>
+        </svg>
+      </button>
     </div>
     </div>
   </div>

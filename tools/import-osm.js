@@ -20,6 +20,7 @@ import { connect, close, lieuxCol } from '../db.js';
 import { normalizeLieu } from '../inc/lieux/normalize.js';
 import { sleep } from '../inc/core/http.js';
 import { KINDS, DEFAUT, franceCells, fetchOverpass, elementToRaw } from '../inc/grabber/overpass.js';
+import { chargerIndex } from '../inc/geo/toponymes.js';
 
 const THROTTLE_MS = 1500; // pause entre deux cellules Overpass
 
@@ -95,6 +96,11 @@ async function main() {
       continue;
     }
 
+    // Index de toponymes limité à la cellule : c'est lui qui nomme les objets
+    // OSM anonymes (99 % des tables). Chargé par cellule plutôt que par pays —
+    // la lecture Mongo est négligeable devant le throttle Overpass de 1,5 s.
+    const index = await chargerIndex({ bbox: [bbox[1], bbox[0], bbox[3], bbox[2]] });
+
     let cellUp = 0;
     for (const el of elements) {
       // Retrouve la thématique depuis les tags (l'élément peut matcher plusieurs
@@ -102,7 +108,7 @@ async function main() {
       const kind = kinds.find((k) => KINDS[k].match(el.tags || {}));
       if (!kind) continue;
 
-      const mapped = elementToRaw(el, kind);
+      const mapped = elementToRaw(el, kind, index);
       if (!mapped) continue; // coords inexploitables
       stats.fetched++;
 

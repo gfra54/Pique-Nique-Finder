@@ -16,6 +16,9 @@ export const notesCol = () => db.collection('notes');
 export const departementsCol = () => db.collection('departements');
 // Itinéraires partagés : créés à la demande (bouton « Partager »), _id = code court.
 export const itinerairesCol = () => db.collection('itineraires');
+// Toponymes (parcs, bois, lieux-dits, communes) servant à nommer les objets OSM
+// anonymes — alimentée par `npm run toponymes`, lue par `npm run nommer`.
+export const toponymesCol = () => db.collection('toponymes');
 
 /**
  * Établit la connexion MongoDB, la teste (ping) et crée les index.
@@ -50,7 +53,13 @@ async function ensureIndexes() {
     lieuxCol().createIndex({ noteAvg: 1 }),             // filtre note
     lieuxCol().createIndex({ updatedAt: 1 }),           // sync incrémentale
     lieuxCol().createIndex({ valid: 1 }),               // exclusion des lieux invalides
+    // Agrégats par cellule (inc/lieux/clusters.js) : le `$match` porte sur des
+    // intervalles lat/lon bruts, que l'index 2dsphere ne sert pas. Composé, il
+    // évite le scan de la collection entière sur les vues serrées.
+    lieuxCol().createIndex({ latitude: 1, longitude: 1 }),
     notesCol().createIndex({ lieuId: 1 }),
     itinerairesCol().createIndex({ updatedAt: 1 }),
+    toponymesCol().createIndex({ location: '2dsphere' }), // chargement de l'index par bbox
+    toponymesCol().createIndex({ pays: 1 }),              // …ou par pays
   ]);
 }

@@ -26,14 +26,65 @@ import { KINDS } from './overpass.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CACHE_DIR = path.join(__dirname, '..', '..', '.tmp', 'osm');
 
-/** Extraits Geofabrik par code pays ISO. */
+/**
+ * Extraits Geofabrik par code pays ISO — l'Europe géographique.
+ *
+ * Le poids total (~30 Go) n'est PAS une contrainte : l'import est séquentiel et
+ * efface chaque extrait après traitement, donc seul le plus gros compte sur le
+ * disque (France, 5,05 Go). En revanche le téléchargement domine le temps
+ * d'exécution.
+ *
+ * Quelques micro-États (Andorre, Monaco, Liechtenstein, Saint-Marin) n'ont pas
+ * d'extrait propre : ils sont contenus dans celui de leur voisin, et le champ
+ * `pays` les distingue de toute façon puisqu'il vient des coordonnées.
+ * `ireland-and-northern-ireland` recouvre partiellement `great-britain` — sans
+ * conséquence, l'upsert par `_id` est idempotent.
+ */
 export const EXTRAITS = {
+  // Cœur du projet
   FR: 'europe/france',
   BE: 'europe/belgium',
   ES: 'europe/spain',
   IT: 'europe/italy',
   DE: 'europe/germany',
   CH: 'europe/switzerland',
+  // Europe de l'Ouest et du Nord
+  LU: 'europe/luxembourg',
+  NL: 'europe/netherlands',
+  AT: 'europe/austria',
+  PT: 'europe/portugal',
+  GB: 'europe/great-britain',
+  IE: 'europe/ireland-and-northern-ireland',
+  DK: 'europe/denmark',
+  SE: 'europe/sweden',
+  NO: 'europe/norway',
+  FI: 'europe/finland',
+  IS: 'europe/iceland',
+  // Europe centrale et orientale
+  PL: 'europe/poland',
+  CZ: 'europe/czech-republic',
+  SK: 'europe/slovakia',
+  HU: 'europe/hungary',
+  RO: 'europe/romania',
+  BG: 'europe/bulgaria',
+  EE: 'europe/estonia',
+  LV: 'europe/latvia',
+  LT: 'europe/lithuania',
+  UA: 'europe/ukraine',
+  BY: 'europe/belarus',
+  MD: 'europe/moldova',
+  // Balkans et Méditerranée
+  SI: 'europe/slovenia',
+  HR: 'europe/croatia',
+  BA: 'europe/bosnia-herzegovina',
+  RS: 'europe/serbia',
+  ME: 'europe/montenegro',
+  MK: 'europe/macedonia',
+  AL: 'europe/albania',
+  GR: 'europe/greece',
+  MT: 'europe/malta',
+  CY: 'europe/cyprus',
+  TR: 'europe/turkey',
 };
 
 const url = (slug) => `https://download.geofabrik.de/${slug}-latest.osm.pbf`;
@@ -88,9 +139,6 @@ export async function telecharger(code, { force = false, log = () => {} } = {}) 
  * @returns {Promise<string>} chemin du .geojsonseq
  */
 export async function filtrerEtExporter(pbf, kinds, { log = () => {} } = {}) {
-  const filtre = `${pbf}.filtre.pbf`;
-  const geo = `${pbf}.geojsonseq`;
-
   // Regroupe les valeurs par clé : `nwr/leisure=playground,picnic_table,firepit`.
   // L'exclusion `shelter_type != public_transport` n'est PAS exprimable ici —
   // tags-filter sélectionne, il n'exclut pas. C'est `KINDS[].match` qui la fera
@@ -101,6 +149,21 @@ export async function filtrerEtExporter(pbf, kinds, { log = () => {} } = {}) {
     if (m) (parCle[m[1]] ||= new Set()).add(m[2]);
   }
   const expressions = Object.entries(parCle).map(([cle, vals]) => `nwr/${cle}=${[...vals].join(',')}`);
+  return exporterGeojson(pbf, expressions, 'lieux', { log });
+}
+
+/**
+ * Filtre un extrait sur des expressions `osmium tags-filter` arbitraires et
+ * l'exporte en GeoJSON séquentiel. Sert aux lieux comme aux toponymes — c'est le
+ * même extrait qu'on traverse deux fois, une passe par jeu de tags.
+ * @param {string} pbf
+ * @param {string[]} expressions expressions tags-filter (`nwr/leisure=park,garden`)
+ * @param {string} suffixe nom du fichier intermédiaire (deux passes coexistent)
+ * @returns {Promise<string>} chemin du .geojsonseq (à supprimer par l'appelant)
+ */
+export async function exporterGeojson(pbf, expressions, suffixe, { log = () => {} } = {}) {
+  const filtre = `${pbf}.${suffixe}.pbf`;
+  const geo = `${pbf}.${suffixe}.geojsonseq`;
 
   log(`   osmium tags-filter (${expressions.join(' ')})…`);
   await run('osmium', ['tags-filter', pbf, ...expressions, '-o', filtre, '--overwrite']);
@@ -143,7 +206,7 @@ const TYPE_PAR_LETTRE = { n: 'node', w: 'way', r: 'relation' };
  * elle vient d'une relation. Vérifié contre l'API OSM (a8772666 → way 4386333,
  * « Spielplatz Robinson/Zelgli »).
  */
-function decoderId(idOsmium) {
+export function decoderId(idOsmium) {
   const lettre = idOsmium[0];
   if (lettre !== 'a') return { type: TYPE_PAR_LETTRE[lettre], id: idOsmium.slice(1) };
   const a = Number(idOsmium.slice(1));
@@ -154,23 +217,71 @@ function decoderId(idOsmium) {
 }
 
 /**
- * Relit le GeoJSON séquentiel et rend, pour chaque objet retenu, un élément au
- * format Overpass — de sorte que `elementToRaw` s'applique sans changement.
+ * Relit le GeoJSON séquentiel ligne à ligne. Le format geojsonseq (RFC 8142)
+ * préfixe chaque enregistrement d'un séparateur RS (0x1e) : sans le retirer,
+ * `JSON.parse` échoue sur la première ligne.
+ * @param {string} fichier
+ * @yields {object} feature GeoJSON
+ */
+export async function* lireFeatures(source) {
+  // `source` est soit un chemin de fichier, soit un flux déjà ouvert (cf.
+  // `fluxGeojson`).
+  const entree = typeof source === 'string' ? fs.createReadStream(source) : source;
+  const rl = readline.createInterface({ input: entree, crlfDelay: Infinity });
+  for await (const brut of rl) {
+    const ligne = brut.replace(/^\x1e/, '').trim();
+    if (!ligne) continue;
+    try { yield JSON.parse(ligne); } catch { /* ligne tronquée : on passe */ }
+  }
+}
+
+/**
+ * Comme `exporterGeojson`, mais sans jamais écrire le GeoJSON sur le disque :
+ * `osmium export` sort sur STDOUT et on lit le flux.
  *
- * Le format geojsonseq (RFC 8142) préfixe chaque enregistrement d'un séparateur
- * RS (0x1e) : sans le retirer, `JSON.parse` échoue sur la première ligne.
+ * Ce n'est pas une coquetterie. L'export des toponymes norvégiens produit un
+ * fichier de 2,9 Go ; pour la France ou l'Allemagne, l'intermédiaire dépasserait
+ * la place libre et l'import s'arrêterait en cours de route. Le pbf filtré, lui,
+ * reste sur disque : il est vingt fois plus petit et osmium a besoin de le relire.
  *
+ * @returns {{flux:import('node:stream').Readable, fini:Promise<void>, nettoyer:()=>Promise<void>}}
+ */
+export async function fluxGeojson(pbf, expressions, suffixe, { log = () => {} } = {}) {
+  const filtre = `${pbf}.${suffixe}.pbf`;
+  log(`   osmium tags-filter (${expressions.join(' ')})…`);
+  await run('osmium', ['tags-filter', pbf, ...expressions, '-o', filtre, '--overwrite']);
+
+  log('   osmium export (flux)…');
+  const p = spawn('osmium', [
+    'export', filtre, '-f', 'geojsonseq', '--add-unique-id=type_id',
+    '--geometry-types=point,polygon',
+  ], { stdio: ['ignore', 'pipe', 'inherit'] });
+
+  const fini = new Promise((resolve, reject) => {
+    p.on('error', reject);
+    // 0 = fin normale ; SIGPIPE si l'appelant a cessé de lire, ce qui est licite.
+    p.on('close', (code, sig) => (code === 0 || sig === 'SIGPIPE' ? resolve() : reject(new Error(`osmium export a renvoyé ${code}`))));
+  });
+
+  return {
+    flux: p.stdout,
+    fini,
+    nettoyer: async () => {
+      if (!p.killed && p.exitCode === null) p.kill();
+      await fsp.rm(filtre, { force: true });
+    },
+  };
+}
+
+/**
+ * Rend, pour chaque objet retenu, un élément au format Overpass — de sorte que
+ * `elementToRaw` s'applique sans changement.
  * @param {string} fichier
  * @param {string[]} kinds thèmes demandés, dans l'ordre de priorité
  * @yields {{element:object, kind:string}}
  */
 export async function* lireElements(fichier, kinds) {
-  const rl = readline.createInterface({ input: fs.createReadStream(fichier), crlfDelay: Infinity });
-  for await (const brut of rl) {
-    const ligne = brut.replace(/^\x1e/, '').trim();
-    if (!ligne) continue;
-    let f;
-    try { f = JSON.parse(ligne); } catch { continue; }
+  for await (const f of lireFeatures(fichier)) {
     const tags = f.properties || {};
 
     // Un objet peut porter plusieurs tags de thèmes (une picnic_site avec un

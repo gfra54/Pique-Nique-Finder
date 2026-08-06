@@ -13,6 +13,7 @@
 // importables nommément : `npm run import -- banc eau`.
 import { EQ_KEYS } from '../core/equipements.js';
 import { sleep } from '../core/http.js';
+import { nomDerive } from '../lieux/nommage.js';
 
 // Endpoints Overpass publics : on tente le premier, puis le second en secours.
 const ENDPOINTS = [
@@ -150,25 +151,52 @@ function equipementsFromTags(kind, tags = {}) {
 }
 
 /**
+ * Nom d'un élément OSM : son tag `name` s'il en a un, sinon un nom fabriqué à
+ * partir du toponyme le plus proche (« Aire de jeux du Square des Billetottes »),
+ * sinon le libellé générique de la thématique.
+ *
+ * Mesuré sur la base : 99,5 % des tables de pique-nique et 89 % des aires de jeux
+ * n'ont pas de `name` — sans cette dérivation la carte n'affiche qu'un même
+ * libellé répété des centaines de milliers de fois.
+ * @param {string} kind
+ * @param {Record<string,string>} tags
+ * @param {number} lat
+ * @param {number} lon
+ * @param {{chercher:(lat:number,lon:number)=>object|null}|null} index index de toponymes
+ */
+export function nommerElement(kind, tags, lat, lon, index = null) {
+  const propre = (tags.name || '').trim();
+  if (propre) return { nom: propre, nomSource: 'osm' };
+  const libelle = KINDS[kind].defautNom;
+  const topo = index ? index.chercher(lat, lon) : null;
+  return topo
+    ? { nom: nomDerive(libelle, topo.nom), nomSource: 'toponyme' }
+    : { nom: libelle, nomSource: 'absent' };
+}
+
+/**
  * Projette un élément Overpass (node/way/relation avec `out center`) vers une
  * fiche brute { _id, kind, raw } prête pour `normalizeLieu`, ou `null` si les
  * coordonnées sont inexploitables.
  * @param {object} el élément Overpass
  * @param {string} kind thématique
+ * @param {object|null} [index] index de toponymes (cf. inc/geo/toponymes.js)
  */
-export function elementToRaw(el, kind) {
+export function elementToRaw(el, kind, index = null) {
   const lat = el.type === 'node' ? el.lat : el.center?.lat;
   const lon = el.type === 'node' ? el.lon : el.center?.lon;
   if (typeof lat !== 'number' || typeof lon !== 'number') return null;
 
   const tags = el.tags || {};
   const typeChar = el.type[0]; // n / w / r
+  const { nom, nomSource } = nommerElement(kind, tags, lat, lon, index);
   return {
     _id: `osm:${typeChar}${el.id}`,
     kind,
     raw: {
       id: `osm:${typeChar}${el.id}`,
-      nom: (tags.name || KINDS[kind].defautNom).trim(),
+      nom,
+      nomSource,
       description: (tags.description || '').trim(),
       latitude: lat,
       longitude: lon,
@@ -202,8 +230,19 @@ function buildQuery(bbox, kinds) {
  * @param {{timeoutMs?:number, retries?:number}} [opts]
  * @returns {Promise<object[]|null>}
  */
-export async function fetchOverpass(bbox, kinds, { timeoutMs = 185000, retries = 1 } = {}) {
-  const query = buildQuery(bbox, kinds);
+export async function fetchOverpass(bbox, kinds, opts = {}) {
+  return postOverpass(buildQuery(bbox, kinds), opts);
+}
+
+/**
+ * Poste une requête Overpass QL brute (mêmes endpoints, mêmes retries).
+ * Utilisée telle quelle par l'import de toponymes, dont la requête n'a rien à
+ * voir avec les thématiques de lieux.
+ * @param {string} query
+ * @param {{timeoutMs?:number, retries?:number}} [opts]
+ * @returns {Promise<object[]|null>}
+ */
+export async function postOverpass(query, { timeoutMs = 185000, retries = 1 } = {}) {
   for (const endpoint of ENDPOINTS) {
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {

@@ -16,6 +16,8 @@
     "stations": "node tools/import-stations.js",
     "overrides": "node tools/apply-overrides.js",
     "pays": "node tools/apply-pays.js",
+    "toponymes": "node tools/import-toponymes.js",
+    "nommer": "node tools/nommer.js",
     "photos": "node tools/fetch-photos.js",
     "photo-queue": "node tools/photo-queue.js",
     "photos-s3": "node tools/migrate-photos-s3.js",

@@ -21,6 +21,11 @@ export function toListItem(doc, withDescription = false) {
     // pilote la couleur du pin côté frontend.
     source: doc.source || 'pique-nique.info',
     kind: doc.kind || null,
+    // Provenance du nom ('officiel' | 'osm' | 'toponyme' | 'absent') : un nom
+    // fabriqué à partir du toponyme voisin s'affiche mais ne s'indexe PAS dans
+    // l'autocomplétion — sinon on propose un lieu qui n'existe sous ce nom
+    // nulle part ailleurs.
+    nom_source: doc.nomSource || null,
     // Photo « niveau rue » récupérée par tools/fetch-photos.js (Panoramax…),
     // utilisée en repli quand la fiche n'a pas de photo d'origine. `credit` est
     // l'attribution à afficher (obligatoire pour les licences CC-BY-SA).

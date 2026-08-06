@@ -15,11 +15,13 @@
 //   npm run import-pbf -- --pays=CH,BE picnic table
 //   npm run import-pbf -- --garder            # ne pas effacer les extraits
 //   npm run import-pbf -- --dry-run           # ne rien écrire en base
+//   npm run import-pbf -- --sans-noms         # ne pas dériver les noms de toponymes
 import fsp from 'node:fs/promises';
 import { connect, close, lieuxCol } from '../db.js';
 import { normalizeLieu } from '../inc/lieux/normalize.js';
 import { KINDS, DEFAUT, elementToRaw } from '../inc/grabber/overpass.js';
 import { EXTRAITS, osmiumDisponible, telecharger, filtrerEtExporter, lireElements } from '../inc/grabber/pbf.js';
+import { chargerIndex } from '../inc/geo/toponymes.js';
 
 const ALIAS = {
   jeux: 'aire-de-jeux', repos: 'aire-de-repos', service: 'aire-de-service',
@@ -30,7 +32,7 @@ const ALIAS = {
 };
 
 function parseArgs(argv) {
-  const o = { pays: Object.keys(EXTRAITS), kinds: [], garder: false, dryRun: false, force: false };
+  const o = { pays: Object.keys(EXTRAITS), kinds: [], garder: false, dryRun: false, force: false, sansNoms: false };
   for (const arg of argv) {
     if (!arg.startsWith('--')) {
       const k = ALIAS[arg.toLowerCase()];
@@ -50,6 +52,7 @@ function parseArgs(argv) {
         o.pays = codes; break;
       }
       case 'garder': o.garder = true; break;
+      case 'sans-noms': o.sansNoms = true; break;
       case 'dry-run': o.dryRun = true; break;
       case 'force': o.force = true; break;
       default: console.error(`❌ option inconnue : --${c}`); process.exit(1);
@@ -65,6 +68,12 @@ async function importerPays(code, o, stats) {
   const log = (m) => console.log(m);
 
   const pbf = await telecharger(code, { force: o.force, log });
+  // L'index de toponymes vient du MÊME extrait, chargé avant d'écrire quoi que
+  // ce soit : c'est lui qui donne un nom aux 99 % d'objets OSM qui n'en ont pas.
+  // Vide si `npm run toponymes` n'a pas encore tourné pour ce pays — l'import
+  // reste alors identique à ce qu'il était (libellé générique).
+  const index = o.sansNoms ? null : await chargerIndex({ pays: code });
+  if (index) log(`   ${index.taille} toponyme(s) en index`);
   const geo = await filtrerEtExporter(pbf, o.kinds, { log });
 
   const perKind = {};
@@ -78,7 +87,7 @@ async function importerPays(code, o, stats) {
 
   for await (const { element, kind } of lireElements(geo, o.kinds)) {
     lus++;
-    const mapped = elementToRaw(element, kind);
+    const mapped = elementToRaw(element, kind, index);
     if (!mapped) { ignores++; continue; }   // coordonnées inexploitables
     const doc = { ...normalizeLieu(mapped.raw), source: 'openstreetmap', kind: mapped.kind };
     lot.push({

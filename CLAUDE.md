@@ -24,6 +24,10 @@ npm run grab       # one-shot full grab of pique-nique.info into MongoDB (~20 mi
 npm run import-pbf                    # OSM import from Geofabrik extracts (multi-country)
 npm run import-pbf -- --pays=CH       # …one country
 npm run pays                          # recompute `pays` on lieux already in the DB
+npm run toponymes -- --pays=FR        # build the toponym index (parks, woods, hamlets…)
+npm run toponymes -- --bbox=w,s,e,n   # …one area only, via Overpass
+npm run nommer -- --dry-run           # derive names for OSM lieux already in the DB
+npm run nommer -- --pays=FR --kind=aire-de-jeux
 node tools/mesure-osm-pays.js         # OSM volumes + naming rate per country (taginfo)
 node tools/build-frontieres.js        # rebuild inc/geo/frontieres.json (one-shot)
 npm run import     # one-shot import of OSM "pseudo-aires" via Overpass (8 themes)
@@ -85,7 +89,8 @@ pdfkit, sharp.
 - **MongoDB is the database** (`db.js` connects, pings, `process.exit(1)` on
   failure, creates indexes). Collections: `lieux` (denormalized), `notes` (one
   doc per rating, source of truth), `departements` (grabber Phase-1 cache, 7-day
-  TTL). No JSON-on-disk at runtime; `data/` only feeds `tools/migrate.js`.
+  TTL), `toponymes` (naming index, see below). No JSON-on-disk at runtime;
+  `data/` only feeds `tools/migrate.js`.
 - **Redis is optional** (`inc/core/redis.js`, `REDIS_URL`): it carries nothing but
   the photo queue. `getRedis()` returns `null` when it's unreachable and refuses
   to retry for 30 s, so an outage silently disables the queue instead of taking
@@ -102,11 +107,18 @@ pdfkit, sharp.
   drives the toolbar, and docs already in Mongo simply lack the key until
   rewritten (harmless: a lieu without it in `equipementsActifs` never matches
   the filter, no migration needed).
+  `Table & banc` is **pre-selected on arrival** (`EQ_DEFAUT` in `public/app.js`):
+  it is what the site is about, and without it a dense view shows mostly
+  benches, shelters and fuel stations. It applies only when the URL carries no
+  `eq` at all, and never on a `?lieu=` permalink — the shared lieu would be
+  hidden by a filter its author never set. Cost: 235 pique-nique.info aires out
+  of 6 151, those whose fiche mentions no table.
 - **Normalization** (`inc/lieux/normalize.js`) runs at write time
   (grab/import/migrate/overrides): coords = override else scraped → number,
   `location` GeoJSON `[lon,lat]`,
   `equipementsActifs` sorted A→Z, `valid:false` when coords unusable (excluded
-  from list responses). `noteAvg`/`noteCount` are denormalized onto `lieux` from
+  from list responses), `nomSource` recording where the name comes from (see
+  *Deriving a name* below). `noteAvg`/`noteCount` are denormalized onto `lieux` from
   the `notes` collection on every vote (`inc/lieux/notes.js`).
 - **Route auto-mounting**: each `routes/*.js` exports `default` (an Express
   Router) + `routePath`; `server.js` mounts them at `/api${routePath}`. `lieux`
@@ -130,13 +142,38 @@ pdfkit, sharp.
   there every pin is drawn individually. Note the two thresholds don't coincide
   — at zoom 10 the pique-nique pins are already unclustered while the lazy
   sources haven't loaded yet.
+- **One scheduler for every view load** (`refreshView()` in `public/app.js`):
+  boot and `moveend` go through the *same* entry point, and both the bbox load
+  (`scheduleOsmForView`, `debounce`) and the aggregates (`syncClusters()`, its own
+  `AGG_DEBOUNCE` timer) **defer their request by 300 ms**. The delay is not
+  comfort: restoring `?lat/lon/z` calls an animated `setView`, which only
+  publishes the new zoom on the *next frame* — an immediate call therefore fired
+  on the default view (France at zoom 6) and the animation's `moveend` fired a
+  second one on the requested view, two aggregate requests for one page load.
+  Same story on a fast zoom burst, where every notch used to stack its request.
+  What the debounce lets through, an `AbortController` cancels: a newer request
+  **aborts** the one in flight (`aggAbort`, `osmAbort`) instead of merely
+  discarding its answer, so the server stops computing it. `syncClusters()` is
+  the single entry point on purpose — the *clearing* (route drawn, zoom back
+  above the threshold) stays synchronous, only the fetch is deferred.
+- **Loading indicator** (`#loadIndicator`, bottom of the filter rail): lit while
+  any lieux request is in flight — boot, bbox, aggregates, route corridor — via
+  the `fetchLieux()` wrapper. A **counter**, not a boolean: several loads overlap
+  when crossing the zoom threshold and the first one to finish would switch off
+  the others' indicator. Shown after `LOAD_DELAI` (200 ms) so a cached answer
+  doesn't make it flash.
 - **Pins & popup by source**: `isPseudoLieu(l)` (any source other than
   `pique-nique.info`, or an id prefixed `osm:`/`fuel:`/`ign:`) drives both, via
   `iconFor()`. pique-nique.info → `PICNIC_ICON` (`marker-picnic.png`); every
   other source is keyed by `kind` in `KIND_ICONS` — `station-service` →
   `pin-station.png`, `aire-de-jeux` → `pin-parc.png`, `aire-de-repos` →
-  `pin-repos.png`; anything with no entry falls back to the default **blue**
-  Leaflet pin. All of them go through `makeImagePin()`, which assumes the shared
+  `pin-repos.png`, `table-de-pique-nique` → `marker-picnic.png` (the same pin as
+  pique-nique.info: it *is* the same object on the ground, and the popup is what
+  states the provenance); anything with no entry falls back to the default
+  **blue** Leaflet pin. A **group carries the same pin as a lone lieu** of its
+  kind — the numbered teardrop it used to wear read as one more category, where
+  the pictogram says what is actually there; the count lives in the popup title
+  and the leader's tooltip. All of them go through `makeImagePin()`, which assumes the shared
   gabarit of `public/icons/pin-*.png`: **102×150 with ~8 px of transparent
   padding below the tip**, hence `iconSize [27,40]` but `iconAnchor [13.5,38]` —
   anchoring at 40 would float every pin two pixels above its coordinate. A new
@@ -156,6 +193,29 @@ pdfkit, sharp.
   `kind` on every item (`toListItem`), and `GET /api/lieux?source=` accepts a
   **comma-separated list** (`$in`), which is how one bbox request pulls all three
   lazy sources.
+- **Deriving a name** (`inc/geo/toponymes.js` + `inc/lieux/nommage.js` +
+  `tools/import-toponymes.js` + `tools/nommer.js`, collection `toponymes`):
+  measured on the base, **99.5 % of `leisure=picnic_table` and 89 % of
+  `leisure=playground` carry no `name` tag** — without treatment the map shows
+  hundreds of thousands of identical « Table de pique-nique » pins. A lieu with
+  no OSM name is therefore named after the **nearest toponym**: « Aire de jeux du
+  Square des Billetottes ». Four classes, each with the radius beyond which it
+  stops describing the place (`parc` 250 m, `naturel` 600 m, `lieudit` 1500 m,
+  `localite` 6000 m); a **bbox containment** test wins over distance and the
+  *smallest* containing bbox wins, which is what picks the square over the
+  forest. The index is the same ~cell-per-radius hash grid used everywhere else
+  (`refGrid`, the stations/aires join). **Mass Nominatim reverse geocoding is
+  excluded** — its usage policy forbids it and 1 req/s over 470 000 lieux is five
+  days. `nomSource` ('officiel'|'osm'|'toponyme'|'absent') is set by
+  `normalizeLieu` and exposed as `nom_source`: a derived name **displays but is
+  not searchable** (`localSearch` skips it), else the user would search a name
+  that exists nowhere. Toponyms come from the **same Geofabrik extract** as the
+  lieux (`exporterGeojson`, a second `osmium tags-filter` pass — run
+  `npm run toponymes` right after `import-pbf -- --garder` and the download is
+  paid once) or, for one area, from Overpass (`out bb`, *not* `out center`: the
+  emprise is what makes containment possible). Both OSM importers pass the index
+  to `elementToRaw` and name at write time; `npm run nommer` replays it over
+  lieux already stored, **country by country** because the index is in memory.
 - **Duplicate pins across sources** (`DUP_RULES` in `public/app.js`): imports
   overlap — an OSM playground often *is* an aire already described by
   pique-nique.info, an OSM rest area *is* an emprise the IGN has named. A lieu
@@ -174,6 +234,22 @@ pdfkit, sharp.
   references of a batch **before** testing that batch's OSM lieux, since a bbox
   response is ordered by Mongo, not by source. Nothing is deleted — the doc stays
   reachable via `GET /api/lieux/:id`.
+- **Merging repeated objects** (`GROUPES` in `public/app.js`): OSM maps every
+  picnic table individually, so a ten-table area is ten stacked pins — 178 000
+  tables for 99 000 distinct spots (**−44 % of pins**, −64 % inside Paris).
+  A `kind` listed in `GROUPES` merges into **one pin at the barycentre**, with
+  the count in the leader's tooltip (`majMeneur`, rebuilt at every new member —
+  the pin itself carries no number) and a plural title that keeps the toponym
+  (« 3 tables de pique-nique du Parc de l'Arsenal », `nomAffiche()`). Only
+  **leaders** are indexed in `groupeGrid` — a follower never is, so a group can
+  never grow by chaining and its radius stays bounded by `rayon` around the
+  leader (chaining would have merged a 2 km riverbank into one pin). The leader
+  is whoever arrived first (Mongo order), which is why the pin sits on the
+  barycentre and not on the leader. Followers are `groupeMasque`, read by
+  `passesFilters()` **after** the `isVia` bypass and by `localSearch()`, exactly
+  like `dupPicnic`; nothing is deleted. Only `table-de-pique-nique` is enabled —
+  extending is one line, measured gains for the others: barbecue −18 %, foyer
+  −13 %, abri −12 %, aire de jeux −15 %.
 - **Route waypoints ("étapes")**: when a departure *and* an arrival are set,
   every lieu popup gets an *Ajouter/Retirer du trajet* button (`viaLieux`, an
   ordered `[{id,nom,lat,lon}]`). Étapes are injected as OSRM waypoints
@@ -195,6 +271,26 @@ pdfkit, sharp.
   `baseKey()` = from|to|mode; seeded for free from the no-étape route, otherwise
   one extra OSRM call). A `#toggleNearby` checkbox (`showNearby`, `?near=0`)
   hides everything but the étapes while a route is drawn.
+- **Hour marks along the route** (`routeChrono`/`renderHourMarks` in
+  `public/app.js`): a blue pill on the track at every hour of travel — « 1 h »,
+  « 2 h »… or **the time it will be** (« 12:00 ») as soon as a departure time is
+  filled in (`#startTime`, `?start=`, echoed in the collapsed `#itinSummary`).
+  Placement is driven by `annotation.duration`, the **per-segment** duration
+  OSRM returns when the request asks for it (`&annotations=duration`, +18 % of
+  payload): a mark placed pro rata of the *kilometres* lands ~25 km off, because
+  the first hour out of a village covers 68 km where a motorway hour covers 96.
+  The legs share their junction node (nodes = annotation + 1), so concatenating
+  the annotations aligns exactly on the geometry. Two corrections matter: the
+  per-segment sum falls ~1 % short of `route.duration` (turn and waypoint
+  penalties are counted outside the segments) and is rescaled onto the announced
+  total; and **each étape costs a flat `PAUSE_ETAPE` (30 min)** — an étape is a
+  place you stop at, not a waypoint you drive past. The pause elapses *before*
+  leaving the point (`cum[i+1] = cum[i] + pause + segment`), otherwise it would
+  be smeared over the next segment and the position would drift during the
+  stop. Same constant, duplicated on purpose in `inc/print/routesheet.js`, so the
+  PDF and the screen never announce two different durations for one trip.
+  `routeChrono(route).at(sec)` is the single entry point (binary search over the
+  cumulative array) — anything needing « where am I at T » goes through it.
 - **Route display mode**: as soon as a route is drawn, markers leave the cluster
   for `plainGroup` (a plain `L.layerGroup`) so every pin shows individually —
   `unclustered` + `setClustering()` switch the layer, `addMarkers()`/`showMarker()`
@@ -212,20 +308,36 @@ pdfkit, sharp.
   new trip gets a new link. `/i/:id` serves `index.html` (hence the **absolute**
   asset paths in it), and `resolveShortLink()` swaps `initialParams` for the
   stored query before any restoration, then rewrites the URL to the long form.
+  **Sharing the edit right** = sharing the token, and the only carrier is the
+  link: the share box offers *Lecture seule* (`/i/<code>`) or *Modifiable*
+  (`/i/<code>?t=<token>`, `shareMode`/`shareLinkUrl()`). Whoever opens the second
+  form stores the token in their own `localStorage` and their `syncURL()` pushes
+  under the same code from then on — several people edit one itinerary, last
+  write wins, and there is **no revocation** (the token is the only secret; undo
+  means creating a new link). `resolveShortLink()` reads `?t=` **before** the
+  `replaceState` that swaps the query string for the stored state, else the token
+  would be erased on arrival. `ensureShareLink()` deliberately returns the
+  read-only form — it is what the PDF route sheet prints, and a write token has
+  no business on a sheet of paper that circulates.
 - **Unified two-mode search panel** (v2 UX change, `v2.md` §6.1): a segmented
   control toggles between *Lieu* and *Itinéraire*; only one form is visible at a
   time. Mode persists in `localStorage 'search-mode'` and the `?panel=` permalink;
   `from`/`to` in the URL force Itinéraire mode.
-- **Collapsed panel on mobile** (≤ 640 px): the panel starts collapsed at boot
-  and re-collapses on any `touchstart` on the map container (plus Leaflet
-  `dragstart`) — deliberately *not* `movestart`, which also fires on programmatic
-  `setView` (search, fitBounds) and would collapse without a gesture. Collapsed,
+- **Collapsed panel** (all widths): the panel re-collapses on any `touchstart` on
+  the map container and on Leaflet `dragstart` (which is what carries a
+  mouse-drag on desktop) — deliberately *not* `movestart`, which also fires on
+  programmatic `setView` (search, fitBounds) and would collapse without a
+  gesture. It can also be folded on demand from `#btnCollapsePanel`, the chevron
+  at the bottom right of the card: dragging the map is not always the gesture one
+  wants in order to read what sits underneath. Collapsed,
   `#searchPanel` shows only `#panelMini`: active tab + a summary of what is being
   searched (`miniSummaryText()`: the `#searchInput` value, or `Départ → Arrivée`)
-  + a "touchez pour rouvrir" CTA. `syncURL()` refreshes that summary while
-  collapsed. The brand bar stays, logo-only (tagline hidden on mobile).
-  `setPanelCollapsed()` is a no-op above 640 px, and `switchMode()` re-expands
-  (a popup's "Itinéraire depuis ici" switches mode from the map).
+  + a "touchez/cliquez pour rouvrir" CTA (`isTouchLayout()` picks the verb).
+  `syncURL()` refreshes that summary while collapsed. Only the **boot** state
+  still depends on width: `isMobileLayout()` (≤ 640 px) starts collapsed, a wide
+  screen starts open — that is where a search begins. The brand bar stays,
+  logo-only on mobile (tagline hidden). `switchMode()` re-expands (a popup's
+  "Itinéraire depuis ici" switches mode from the map).
 - **Permalink gotcha**: `syncURL()` rewrites the URL early during boot, so
   restoration reads a captured `initialParams` snapshot (not live
   `location.search`) — otherwise `?lieu` is stripped before it's restored.

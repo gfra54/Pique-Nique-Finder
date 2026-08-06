@@ -12,9 +12,11 @@ import { startCron } from './inc/grabber/cron.js';
 import { runGrab } from './inc/grabber/index.js';
 import { startPhotoQueueCron } from './inc/photos/worker.js';
 import { photoProxy } from './inc/photos/proxy.js';
+import { servirPage } from './inc/social/rendu.js';
 
 // Modules de route (chacun exporte `default` = router et `routePath`).
 import * as photos from './routes/photos.js';
+import * as clusters from './routes/clusters.js';
 import * as lieux from './routes/lieux.js';
 import * as notes from './routes/notes.js';
 import * as equipements from './routes/equipements.js';
@@ -25,7 +27,7 @@ import * as print from './routes/print.js';
 // L'ordre compte : trois routers partagent le préfixe /lieux. `photos` passe en
 // premier — sinon son `GET /photos-queue` serait avalé par le `GET /:id` de
 // `lieux`, qui répondrait « Lieu not found » pour l'id « photos-queue ».
-const routes = { photos, lieux, notes, equipements, admin, itineraires, print };
+const routes = { photos, clusters, lieux, notes, equipements, admin, itineraires, print };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -40,7 +42,15 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
   referrerPolicy: false,
 }));
-app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin }));
+// CORS UNIQUEMENT sur l'API, pas sur les pages.
+//
+// `cors({origin:true})` renvoie l'origine de la requête, ce qui l'oblige à poser
+// `Vary: Origin`. Or Cloudflare refuse de mettre en cache toute réponse dont le
+// `Vary` porte autre chose qu'`Accept-Encoding` : appliqué à la racine, ce
+// middleware condamnait chaque page au statut DYNAMIC, quels que soient les
+// en-têtes de cache. Le HTML n'a de toute façon aucun besoin de CORS — il est
+// chargé par navigation, pas par XHR d'une autre origine.
+app.use('/api', cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin }));
 app.use(express.json());
 
 // L'app tourne derrière un reverse-proxy (pm2 sur 8421, nginx devant) qui pose
@@ -74,9 +84,14 @@ for (const name in routes) {
   console.log(`🔗 /api${mod.routePath} (${name})`);
 }
 
-// Liens courts /i/<code> : servent l'app, qui résout le code via l'API et
-// restaure l'état. (Les assets d'index.html sont référencés en absolu.)
-app.get('/i/:id', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+// Pages HTML : servies par `servirPage`, qui calcule les balises Open Graph
+// côté serveur — les robots des réseaux sociaux n'exécutent pas JavaScript,
+// donc une carte de partage ne peut pas être posée depuis app.js.
+// AVANT express.static, sinon le statique répondrait `/` sans les balises.
+// Les liens courts /i/<code> résolvent en plus la requête stockée pour retrouver
+// le lieu ou l'itinéraire partagé. (Les assets d'index.html sont en absolu.)
+app.get('/', servirPage);
+app.get('/i/:id', servirPage);
 
 // Photos : le chemin est le même qu'avant, le contenu vient du bucket S3.
 // AVANT express.static, sinon un fichier encore présent dans public/photos/street

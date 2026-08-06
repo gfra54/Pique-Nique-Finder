@@ -56,8 +56,17 @@ export function normalizeLieu(raw, override = null) {
   const now = new Date();
   const photos = Array.isArray(raw.photos) ? raw.photos.filter(Boolean) : [];
 
+  // Provenance du NOM, distincte de celle du lieu : 'officiel' (source qui nomme
+  // ses fiches : pique-nique.info, IGN, prix-carburants), 'osm' (tag `name`),
+  // 'toponyme' (nom fabriqué à partir du toponyme voisin, cf. inc/geo/toponymes.js),
+  // 'absent'. Un nom fabriqué s'affiche mais ne s'indexe pas dans la recherche —
+  // sinon l'utilisateur cherche un lieu qui n'existe sous ce nom nulle part.
+  const nom = (raw.nom || '').trim();
+  const nomSource = raw.nomSource || (nom ? 'officiel' : 'absent');
+
   const doc = {
-    nom: (raw.nom || '').trim(),
+    nom,
+    nomSource,
     description: (raw.description || '').trim(),
     latitude,
     longitude,
