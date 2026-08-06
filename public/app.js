@@ -11,7 +11,7 @@
 /* ------------------------------- État ---------------------------------- */
 let lieux = [];                 // lieux chargés (pique-nique.info entier + OSM par bbox)
 let equipements = [];
-const markersById = new Map();
+const lieuById = new Map();     // id → lieu (les épingles ne sont plus des objets)
 const loadedIds = new Set();    // ids déjà intégrés (dédoublonnage des chargements bbox)
 
 const activeEq = new Set();     // filtres équipements (AND)
@@ -24,7 +24,6 @@ let showNearby = true;          // afficher les aires du couloir (hors étapes) 
 let noteFilter = null;          // { min, max } ou null
 let searchMode = 'lieu';        // 'lieu' | 'itineraire'
 let openLieuId = null;          // popup de lieu ouverte
-let pendingReopenId = null;     // popup à rouvrir après reconstruction du cluster
 let booting = true;             // supprime l'écriture d'URL pendant l'init
 
 // Itinéraire
@@ -35,7 +34,6 @@ let distKm = 10;
 let routes = [];               // tracés OSRM
 let selectedRouteIndex = 0;
 let pendingRouteIndex = null;  // alternative demandée par l'URL (?route=), à appliquer au 1er calcul
-let routeLayers = [];          // polylines Leaflet
 let selectedRouteLine = null;  // turf lineString du tracé sélectionné (pleine résolution)
 let simplifiedRouteLine = null;// version simplifiée (rapide) pour le filtrage distance
 let routeCandidateIds = null;  // Set<id> des lieux dans le couloir (cache géo), null si pas de trajet
@@ -45,7 +43,6 @@ const etapeCache = new Map();  // clé lieuId → { text }
 // de parcours. Persistées dans l'URL (?via=id1,id2) et injectées comme waypoints
 // OSRM entre le départ et l'arrivée.
 let viaLieux = [];             // [{ id, nom, lat, lon }]
-const etapeStyledIds = new Set(); // markers actuellement repeints en pin « étape »
 let routeLegs = [];            // tronçons OSRM du tracé choisi (départ→ét.1, ét.1→ét.2, …)
 let routeLegsKey = '';         // signature du trajet ayant produit ces tronçons
 let baseRoute = null;          // trajet direct départ→arrivée, référence du détour
@@ -116,10 +113,26 @@ function setBtnLoading(btn, on) {
 }
 
 /* ------------------------------ Carte ---------------------------------- */
-const map = L.map('map', { zoomControl: false }).setView([46.5, 2], 6);
-// Zoom en bas-gauche : libère le coin haut-gauche pour le rail de filtres.
-const zoomControl = L.control.zoom({ position: 'bottomleft' }).addTo(map);
-// (le bouton « ma position » est ajouté en bas de fichier, après la déf. de CROSSHAIR_SVG)
+// Rendu par MapLibre GL JS (branche `maplibre`, à comparer avec Leaflet sur
+// `master`). Deux conventions de GL diffèrent de Leaflet et empoisonneraient
+// tout le fichier si elles n'étaient pas enfermées ici :
+//
+//  * **le zoom** — une tuile GL fait 512 px là où Leaflet en compte 256, donc un
+//    zoom GL vaut le zoom Leaflet MOINS UN à échelle égale. Or le permalink,
+//    l'API d'agrégats (`tailleCellule`) et tous les seuils du fichier raisonnent
+//    en zoom « 256 px ». `zoomCarte()` traduit dans ce sens, `setVue()` dans
+//    l'autre, et rien d'autre n'appelle `map.getZoom()` — sinon les liens
+//    partagés entre les deux branches ne désigneraient plus la même vue.
+//  * **l'ordre des coordonnées** — GL parle en `[lon, lat]`, Leaflet en
+//    `[lat, lon]`. Les fonctions de ce fichier gardent la convention `lat, lon`
+//    du reste de l'application ; l'inversion se fait au contact de l'API GL.
+const GL_DELTA = 1;
+
+/** Zoom en convention Leaflet/tuiles 256 px (celui de l'URL et de l'API). */
+const zoomCarte = () => map.getZoom() + GL_DELTA;
+/** Le même, arrondi : seuils et paramètre `zoom=` de l'API d'agrégats. */
+const zoomEntier = () => Math.round(zoomCarte());
+
 // Fonds de carte disponibles (tous gratuits, sans clé API). Chaque style porte un
 // nom court + un template d'URL servant à la fois à la couche et à la vignette
 // d'aperçu (une vraie tuile au-dessus des Alpes/Méditerranée).
@@ -143,10 +156,46 @@ const BASE_STYLES = [
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     opts: { maxZoom: 19, attribution: 'Imagery © Esri' } },
 ];
-const baseLayers = {};
-for (const s of BASE_STYLES) baseLayers[s.key] = L.tileLayer(s.url, s.opts);
 const styleId = (key) => (BASE_STYLES.find((s) => s.key === key) || {}).id;
 const styleKeyFromId = (id) => (BASE_STYLES.find((s) => s.id === id) || {}).key;
+
+/** Gabarit `{s}` de Leaflet → liste d'URL, la forme qu'attend une source GL. */
+function tuiles(s) {
+  const url = s.url.replace('{r}', '');
+  if (!url.includes('{s}')) return [url];
+  const subs = typeof s.opts.subdomains === 'string'
+    ? s.opts.subdomains.split('') : (s.opts.subdomains || ['a', 'b', 'c']);
+  return subs.map((x) => url.replace('{s}', x));
+}
+
+/**
+ * Style GL : les six fonds sont TOUS déclarés, un seul visible. Changer de fond
+ * revient alors à basculer une visibilité — là où `map.setStyle()` détruirait
+ * sources, couches et images, qu'il faudrait toutes réinstaller. GL ne demande
+ * aucune tuile d'une couche invisible, donc les cinq autres ne coûtent rien.
+ * Pas de `glyphs` : aucune couche ne pose de texte (les nombres sont dans les
+ * infobulles), donc pas de serveur de polices à joindre.
+ */
+function styleGL() {
+  const sources = {};
+  const layers = [];
+  for (const s of BASE_STYLES) {
+    sources[`base-${s.id}`] = {
+      type: 'raster',
+      tiles: tuiles(s),
+      tileSize: 256,
+      maxzoom: s.opts.maxZoom,
+      attribution: s.opts.attribution,
+    };
+    layers.push({
+      id: `base-${s.id}`,
+      type: 'raster',
+      source: `base-${s.id}`,
+      layout: { visibility: s.key === currentBaseName ? 'visible' : 'none' },
+    });
+  }
+  return { version: 8, sources, layers };
+}
 
 // Vignette d'aperçu : tuile fixe z5/x16/y11 (France est / Alpes / Méditerranée).
 function previewUrl(s) {
@@ -158,14 +207,43 @@ function previewUrl(s) {
 // Style initial depuis le permalink (?style=…), sinon défaut. Pas de localStorage :
 // le fond de carte fait partie de l'état d'URL partageable.
 let currentBaseName = styleKeyFromId(initialParams.get('style')) || 'Plan (OSM)';
-baseLayers[currentBaseName].addTo(map);
 
-// Change de fond de carte (via le menu du bouton « layers » de la barre de zoom).
+const map = new maplibregl.Map({
+  container: 'map',
+  style: styleGL(),
+  center: [2, 46.5],
+  zoom: 6 - GL_DELTA,
+  maxZoom: 19 - GL_DELTA,
+  attributionControl: { compact: true },
+  // Carte tenue au nord : le filtre couloir, les bbox et les jalons du trajet
+  // raisonnent tous sur une vue non pivotée, et l'inclinaison n'apporte rien à
+  // une carte de points. On retire donc la rotation partout où GL la propose.
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+});
+map.touchZoomRotate.disableRotation();
+// La carte n'est utilisable qu'une fois le style chargé : avant, `addSource`
+// lève. Tout ce qui pose des sources, des couches ou des images attend cette
+// promesse (voir `installerCouches`, appelée par `boot`).
+const carteChargee = new Promise((resolve) => map.on('load', resolve));
+
+/** Recentre la carte (convention lat/lon + zoom 256 px, comme partout ici). */
+function setVue(lat, lon, z) {
+  map.jumpTo({ center: [lon, lat], zoom: (z ?? zoomCarte()) - GL_DELTA });
+}
+
+// Change de fond de carte : une visibilité à basculer, le style contenant déjà
+// les six sources.
 function switchBaseLayer(name) {
-  if (baseLayers[name] && name !== currentBaseName) {
-    map.removeLayer(baseLayers[currentBaseName]);
-    baseLayers[name].addTo(map);
+  if (styleId(name) && name !== currentBaseName) {
+    const appliquer = () => {
+      for (const s of BASE_STYLES) {
+        map.setLayoutProperty(`base-${s.id}`, 'visibility', s.key === name ? 'visible' : 'none');
+      }
+    };
     currentBaseName = name;
+    if (map.isStyleLoaded()) appliquer(); else carteChargee.then(appliquer);
     renderLayerMenu();
     syncURL();
   }
@@ -175,55 +253,49 @@ function switchBaseLayer(name) {
 // À partir de ce zoom, plus aucun regroupement : chaque lieu a son épingle.
 const NO_CLUSTER_ZOOM = 10;
 
-const clusterGroup = L.markerClusterGroup({
-  chunkedLoading: true,
-  showCoverageOnHover: false,
-  // Au-delà de NO_CLUSTER_ZOOM on est assez près pour que les épingles ne se
-  // marchent plus dessus : markercluster les affiche toutes individuellement.
-  disableClusteringAtZoom: NO_CLUSTER_ZOOM,
-  // Un groupe s'affiche comme une pin classique (pas de rond avec le nombre).
-  // Le clic zoome dessus (comportement markercluster) et le zoom déclusterise :
-  // on découvre de plus en plus de lieux au fur et à mesure.
-  iconCreateFunction: () => new L.Icon.Default(),
-});
-map.addLayer(clusterGroup);
-
-// Couche alternative « épingles nues » : dès qu'un itinéraire est tracé, le
-// couloir limite déjà fortement le nombre d'aires, et l'utilisateur veut voir
-// chaque épingle plutôt que des groupes. `unclustered` dit laquelle est active.
-const plainGroup = L.layerGroup();
+/* --- Les lieux : deux sources GeoJSON, une seule alimentée à la fois -------
+ * `lieux-groupes` regroupe (l'équivalent de markercluster : GL sait le faire
+ * nativement, côté worker), `lieux-nus` ne regroupe pas. Deux sources et non
+ * une, parce que les options de regroupement d'une source GL sont figées à sa
+ * création : basculer, c'est vider l'une et remplir l'autre — exactement ce que
+ * faisaient `clusterGroup` / `plainGroup`.
+ * Dès qu'un itinéraire est tracé, on passe aux épingles nues : le couloir a
+ * déjà réduit le nombre d'aires et l'utilisateur veut les voir une à une. */
+const SRC_GROUPES = 'lieux-groupes';
+const SRC_NUS = 'lieux-nus';
+const VIDE = { type: 'FeatureCollection', features: [] };
 let unclustered = false;
-const activeGroup = () => (unclustered ? plainGroup : clusterGroup);
+let couchesPretes = false;
 
-/** Bascule entre cluster et épingles nues (no-op si déjà dans le bon mode). */
+const srcActive = () => (unclustered ? SRC_NUS : SRC_GROUPES);
+
+/** Bascule entre regroupement et épingles nues (no-op si déjà dans ce mode). */
 function setClustering(on) {
   if (unclustered === !on) return;
   unclustered = !on;
-  map.removeLayer(unclustered ? clusterGroup : plainGroup);
-  map.addLayer(unclustered ? plainGroup : clusterGroup);
-}
-
-/** Ajoute un lot de markers à la couche active (l'API diffère entre les deux). */
-function addMarkers(list) {
-  if (!list.length) return;
-  if (unclustered) list.forEach((m) => plainGroup.addLayer(m));
-  else clusterGroup.addLayers(list);
+  if (!couchesPretes) return;
+  // La source abandonnée est vidée : sinon ses épingles resteraient dessinées.
+  map.getSource(unclustered ? SRC_GROUPES : SRC_NUS).setData(VIDE);
+  for (const id of ['pins-groupes', 'pins-groupes-amas']) {
+    map.setLayoutProperty(id, 'visibility', unclustered ? 'none' : 'visible');
+  }
+  map.setLayoutProperty('pins-nus', 'visibility', unclustered ? 'visible' : 'none');
 }
 
 /**
- * Ouvre la popup d'un marker. En mode cluster il faut d'abord dézoomer le
- * groupe qui le contient ; en mode épingles il suffit de recentrer.
- * @param {L.Marker|null} marker
- * @param {[number,number]} [latlng] repli si le marker n'est pas affiché
+ * Recentre sur un lieu et ouvre sa fiche. En mode regroupé il faut d'abord
+ * s'approcher assez pour que l'épingle existe individuellement — d'où le zoom
+ * minimum `NO_CLUSTER_ZOOM`, seuil au-delà duquel plus rien n'est regroupé.
  */
-function showMarker(marker, latlng, zoom) {
-  if (unclustered) {
-    if (latlng) map.setView(latlng, Math.max(map.getZoom(), zoom || 13));
-    if (marker && plainGroup.hasLayer(marker)) marker.openPopup();
-    return;
-  }
-  if (marker && clusterGroup.hasLayer(marker)) clusterGroup.zoomToShowLayer(marker, () => marker.openPopup());
-  else if (latlng) map.setView(latlng, zoom || 14);
+function showLieu(id, latlon, zoom) {
+  const lieu = id != null ? lieuById.get(id) : null;
+  const pos = lieu ? posDe(lieu) : (latlon ? { lat: latlon[0], lon: latlon[1] } : null);
+  if (!pos) return;
+  const cible = unclustered
+    ? Math.max(zoomCarte(), zoom || 13)
+    : Math.max(zoom || 14, NO_CLUSTER_ZOOM);
+  setVue(pos.lat, pos.lon, cible);
+  if (lieu) ouvrirPopupLieu(lieu);
 }
 
 // C3 — permalink de l'état carte à chaque moveend.
@@ -240,7 +312,10 @@ function buildParams(withShare = true) {
   const c = map.getCenter();
   p.set('lat', c.lat.toFixed(5));
   p.set('lon', c.lng.toFixed(5));
-  p.set('z', String(map.getZoom()));
+  // Zoom en convention 256 px, pour qu'un lien reste lisible par la version
+  // Leaflet. GL zoome en continu, d'où les décimales (que `parseInt` de l'autre
+  // branche tronquera sans dommage).
+  p.set('z', String(Math.round(zoomCarte() * 100) / 100));
 
   for (const eq of activeEq) p.append('eq', eq);
   if (openLieuId) p.set('lieu', openLieuId);
@@ -447,9 +522,12 @@ async function boot() {
     // Aires pique-nique.info : peu nombreuses (~6k) → chargées en entier au boot
     // (autocomplétion par nom et filtre couloir restent complets pour elles).
     // Les pseudo-aires OSM (50k+) sont chargées ensuite par bbox, à la demande.
+    // Le style GL se charge pendant ce temps : ses sources et ses images doivent
+    // exister avant qu'une seule épingle ne soit posée.
     const [lieuxData, eqData] = await Promise.all([
       fetchLieux('/api/lieux?source=pique-nique.info'),
       fetch('/api/equipements').then((r) => r.json()),
+      carteChargee.then(installerCouches),
     ]);
     base = lieuxData.lieux || [];
     equipements = eqData || [];
@@ -460,8 +538,8 @@ async function boot() {
   }
 
   buildToolbar(equipements);
-  // Intègre les aires de base (markers créés, ids marqués « chargés »).
-  for (const l of base) { loadedIds.add(l.id); lieux.push(l); indexRefLieu(l); createMarkerFor(l); }
+  // Intègre les aires de base (indexées, ids marqués « chargés »).
+  for (const l of base) { loadedIds.add(l.id); lieux.push(l); lieuById.set(l.id, l); indexRefLieu(l); }
 
   // Restaure l'état depuis l'URL (synchrone), puis lève le drapeau booting.
   restoreFromURL();
@@ -560,98 +638,148 @@ const LAZY_SOURCES = {
 };
 const LAZY_SOURCE_PARAM = Object.keys(LAZY_SOURCES).join(',');
 
-/**
- * Icône « goutte » colorée (divIcon SVG), même gabarit que le pin par défaut.
- * `label` (optionnel) inscrit un numéro dans la pastille blanche — utilisé pour
- * les étapes du trajet.
+/* --- Épingles : des images GL, plus des éléments du DOM ------------------
+ * Leaflet posait un `<img>` par lieu ; GL dessine des symboles à partir d'un
+ * atlas d'images enregistrées une fois pour toutes (`map.addImage`). C'est ce
+ * qui permet d'afficher des milliers d'épingles sans autant de nœuds DOM — le
+ * but même de cette branche. Une épingle n'est donc plus un objet mais un NOM,
+ * porté par la propriété `icon` de chaque point.
  */
-function makePinIcon(color, label) {
+
+/** Goutte colorée en SVG ; `label` inscrit un numéro (étapes du trajet). */
+function pinSVG(color, label) {
   const inner = label
     ? `<circle cx="13" cy="13" r="6.6" fill="#fff"/>` +
       `<text x="13" y="13.4" text-anchor="middle" dominant-baseline="middle" ` +
       `font-family="system-ui,sans-serif" font-size="9" font-weight="700" fill="${color}">${label}</text>`
     : `<circle cx="13" cy="13" r="4.6" fill="#fff"/>`;
-  const svg =
-    `<svg width="26" height="38" viewBox="0 0 26 38" xmlns="http://www.w3.org/2000/svg">` +
+  return `<svg width="26" height="38" viewBox="0 0 26 38" xmlns="http://www.w3.org/2000/svg">` +
     `<path d="M13 0C5.8 0 0 5.8 0 13c0 9.4 11.1 23 12.4 24.5a.8.8 0 0 0 1.2 0C14.9 36 26 22.4 26 13 26 5.8 20.2 0 13 0z" ` +
     `fill="${color}" stroke="#fff" stroke-width="1.6"/>${inner}</svg>`;
-  return L.divIcon({
-    className: 'pseudo-pin',
-    html: svg,
-    iconSize: [26, 38],
-    iconAnchor: [13, 38],
-    popupAnchor: [0, -34],
+}
+
+/** Charge une URL (ou un data-URI SVG) en `HTMLImageElement`. */
+function chargerImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
   });
 }
 
 /**
- * Épingle dessinée du dossier `public/icons`. Les PNG du jeu partagent le même
- * gabarit — 102×150 avec ~8 px transparents sous la pointe — d'où une taille et
- * un ancrage communs : réduits à 27×40, la pointe tombe à 38 px, pas à 40, sinon
- * chaque épingle flotterait deux pixels au-dessus de sa coordonnée.
+ * Enregistre une image d'épingle dans l'atlas GL, dessinée à 2× puis déclarée
+ * `pixelRatio: 2` — c'est ce qui la rend nette sur un écran dense.
+ * `rogne` retire des pixels EN BAS avant l'enregistrement : les PNG du jeu
+ * partagent un gabarit 102×150 avec ~8 px transparents sous la pointe, soit
+ * 2 px une fois réduits à 27×40. Sans ce rognage, l'ancrage « bas de l'image »
+ * ferait flotter chaque épingle deux pixels au-dessus de sa coordonnée —
+ * l'équivalent exact de l'`iconAnchor [13.5, 38]` de la version Leaflet.
  */
-function makeImagePin(file) {
-  return L.icon({
-    iconUrl: `/icons/${file}`,
-    className: 'picnic-pin',
-    iconSize: [27, 40],
-    iconAnchor: [13.5, 38],
-    popupAnchor: [0, -34],
-  });
+const PIN_MARGE = 3;            // place pour l'ombre portée, sur trois côtés
+// Enregistrements en cours : `addImage` refuse un nom déjà pris, et deux
+// republications rapprochées demandent la même goutte d'étape avant que la
+// première n'ait fini de la dessiner.
+const pinsEnCours = new Set();
+
+async function ajouterPin(nom, src, l, h, rogne = 0) {
+  if (map.hasImage(nom) || pinsEnCours.has(nom)) return;
+  pinsEnCours.add(nom);
+  const img = await chargerImage(src);
+  const c = document.createElement('canvas');
+  c.width = (l + PIN_MARGE * 2) * 2;
+  c.height = (h - rogne + PIN_MARGE) * 2;
+  const ctx = c.getContext('2d');
+  // Ombre CUITE dans la texture : GL ne sait pas appliquer un `drop-shadow` CSS
+  // à un symbole, et sans elle une épingle claire se perd sur une vue satellite.
+  // Elle déborde donc de la marge, sauf en bas où le rognage l'emporte — sans
+  // conséquence, la pointe étant déjà contrastée.
+  ctx.shadowColor = 'rgba(0,0,0,.45)';
+  ctx.shadowBlur = 3;
+  ctx.shadowOffsetY = 2;
+  ctx.drawImage(img, PIN_MARGE * 2, PIN_MARGE * 2, l * 2, h * 2);
+  if (!map.hasImage(nom)) map.addImage(nom, ctx.getImageData(0, 0, c.width, c.height), { pixelRatio: 2 });
+  pinsEnCours.delete(nom);
 }
 
-// Épingle de pique-nique.info : la table dessinée dedans dit la nature du lieu
-// mieux qu'une couleur. Les étapes gardent la goutte SVG (`makePinIcon`), seule
-// à savoir porter un numéro.
-const PICNIC_ICON = makeImagePin('marker-picnic.png');
+const svgURI = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+const ajouterPinSVG = (nom, svg) => ajouterPin(nom, svgURI(svg), 26, 38);
 
-// Épingles par type de lieu : une station-service, une aire de jeux ou une aire
-// de repos se reconnaissent au pictogramme, sans ouvrir la popup. Une table OSM
-// reprend l'épingle de pique-nique.info : c'est le même objet sur le terrain,
-// seule la provenance diffère — et la popup, elle, la dit.
+// Épingle de pique-nique.info : la table dessinée dedans dit la nature du lieu
+// mieux qu'une couleur. Les étapes gardent la goutte SVG, seule à porter un
+// numéro. `pin-defaut` (goutte bleue) remplace `L.Icon.Default` : Leaflet parti,
+// ses images le sont aussi, et c'est elle qui habille les regroupements.
+const PIN_DEFAUT = 'pin-defaut';
+const PICNIC_ICON = 'pin-picnic';
 const KIND_ICONS = {
-  'station-service': makeImagePin('pin-station.png'),
-  'aire-de-jeux': makeImagePin('pin-parc.png'),
-  'aire-de-repos': makeImagePin('pin-repos.png'),
-  'table-de-pique-nique': makeImagePin('marker-picnic.png'),
+  'station-service': 'pin-station',
+  'aire-de-jeux': 'pin-parc',
+  'aire-de-repos': 'pin-repos',
+  'table-de-pique-nique': 'pin-picnic',
+};
+const FICHIERS_PIN = {
+  'pin-picnic': 'marker-picnic.png',
+  'pin-station': 'pin-station.png',
+  'pin-parc': 'pin-parc.png',
+  'pin-repos': 'pin-repos.png',
 };
 
+/** Charge l'atlas d'épingles (appelé une fois, au chargement du style). */
+async function chargerPins() {
+  await Promise.all([
+    ...Object.entries(FICHIERS_PIN).map(([nom, f]) => ajouterPin(nom, `/icons/${f}`, 27, 40, 2)),
+    ajouterPinSVG(PIN_DEFAUT, pinSVG('#2a81cb')),
+  ]);
+}
+
+/** Épingle d'étape : goutte orange numérotée, enregistrée à la demande. */
+function iconEtape(n) {
+  const nom = `pin-etape-${n}`;
+  if (!map.hasImage(nom)) ajouterPinSVG(nom, pinSVG('#ea580c', String(n))).then(rebuildPins);
+  return nom;
+}
+
 // Repères des extrémités du trajet : rond blanc au départ, drapeau à damier à
-// l'arrivée (le mât est planté sur le point, le damier flotte à côté).
-const ORIGIN_ICON = L.divIcon({
-  className: 'route-endpoint',
-  html: `<svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">` +
-    `<circle cx="10" cy="10" r="7" fill="#fff" stroke="#374151" stroke-width="3"/></svg>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
-  popupAnchor: [0, -10],
-});
-const FINISH_ICON = L.divIcon({
-  className: 'route-endpoint',
-  html: `<svg width="26" height="32" viewBox="0 0 26 32" xmlns="http://www.w3.org/2000/svg">` +
-    `<rect x="4" y="2" width="18" height="12" fill="#fff"/>` +
-    `<rect x="4" y="2" width="6" height="6" fill="#111"/>` +
-    `<rect x="16" y="2" width="6" height="6" fill="#111"/>` +
-    `<rect x="10" y="8" width="6" height="6" fill="#111"/>` +
-    `<rect x="4" y="2" width="18" height="12" fill="none" stroke="#111" stroke-width="1"/>` +
-    `<path d="M3.5 1.5V31" stroke="#111" stroke-width="2.5" stroke-linecap="round"/></svg>`,
-  iconSize: [26, 32],
-  iconAnchor: [3.5, 31],
-  popupAnchor: [6, -28],
-});
+// l'arrivée (le mât est planté sur le point, le damier flotte à côté). Ils
+// restent des marqueurs DOM : ils sont deux, et un `maplibregl.Marker` accepte
+// n'importe quel élément — SVG compris — sans passer par l'atlas.
+const ORIGIN_SVG = `<svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">` +
+  `<circle cx="10" cy="10" r="7" fill="#fff" stroke="#374151" stroke-width="3"/></svg>`;
+const FINISH_SVG = `<svg width="26" height="32" viewBox="0 0 26 32" xmlns="http://www.w3.org/2000/svg">` +
+  `<rect x="4" y="2" width="18" height="12" fill="#fff"/>` +
+  `<rect x="4" y="2" width="6" height="6" fill="#111"/>` +
+  `<rect x="16" y="2" width="6" height="6" fill="#111"/>` +
+  `<rect x="10" y="8" width="6" height="6" fill="#111"/>` +
+  `<rect x="4" y="2" width="18" height="12" fill="none" stroke="#111" stroke-width="1"/>` +
+  `<path d="M3.5 1.5V31" stroke="#111" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+
 let fromMarker = null;
 let toMarker = null;
 
+/** Élément DOM d'un marqueur ponctuel (repère de trajet, jalon horaire). */
+function elementMarqueur(html, classe, titre) {
+  const el = document.createElement('div');
+  el.className = classe;
+  el.innerHTML = html;
+  if (titre) el.title = titre;
+  return el;
+}
+
 /** (Re)pose les repères départ/arrivée — uniquement quand un trajet est tracé. */
 function updateEndpointMarkers() {
-  if (fromMarker) { map.removeLayer(fromMarker); fromMarker = null; }
-  if (toMarker) { map.removeLayer(toMarker); toMarker = null; }
+  if (fromMarker) { fromMarker.remove(); fromMarker = null; }
+  if (toMarker) { toMarker.remove(); toMarker = null; }
   if (!selectedRouteLine) return;
-  const place = (pt, icon, prefix) => L.marker([pt.lat, pt.lon], { icon, zIndexOffset: 1000 })
-    .bindTooltip(`${prefix} ${pt.label || ''}`.trim(), { direction: 'top' })
-    .addTo(map);
-  if (fromPt) fromMarker = place(fromPt, ORIGIN_ICON, 'Départ :');
-  if (toPt) toMarker = place(toPt, FINISH_ICON, 'Arrivée :');
+  // `offset` reproduit l'ancrage de la version Leaflet : le rond est centré sur
+  // le point, le drapeau posé par le pied de son mât (3,5 px du bord gauche).
+  const place = (pt, svg, prefix, opts) => new maplibregl.Marker({
+    element: elementMarqueur(svg, 'route-endpoint', `${prefix} ${pt.label || ''}`.trim()),
+    ...opts,
+  }).setLngLat([pt.lon, pt.lat]).addTo(map);
+  if (fromPt) fromMarker = place(fromPt, ORIGIN_SVG, 'Départ :', { anchor: 'center' });
+  if (toPt) toMarker = place(toPt, FINISH_SVG, 'Arrivée :', { anchor: 'bottom', offset: [9.5, 1] });
 }
 
 // Un lieu est une pseudo-aire OSM si sa provenance l'indique OU si son id porte
@@ -663,8 +791,9 @@ const isPseudoLieu = (l) =>
   (!!l.source && l.source !== 'pique-nique.info') || /^(osm|fuel|ign):/.test(String(l.id));
 
 /**
- * Icône du pin : épingle pique-nique.info, épingle dessinée du `kind` (station,
- * aire de jeux, table), sinon `null` = pin bleue Leaflet par défaut.
+ * Nom d'image du pin : goutte orange numérotée pour une étape du trajet, sinon
+ * épingle pique-nique.info, épingle dessinée du `kind` (station, aire de jeux,
+ * table), sinon la goutte bleue par défaut.
  *
  * Un groupe porte la MÊME épingle qu'un lieu isolé de sa thématique : la goutte
  * numérotée qu'il arborait auparavant faisait lire « 4 » comme une catégorie de
@@ -672,7 +801,11 @@ const isPseudoLieu = (l) =>
  * titre de la popup et dans l'infobulle du meneur (« 4 tables de pique-nique du
  * Parc X »), où il est lisible sans se battre avec le fond de carte.
  */
-const iconFor = (l) => (isPseudoLieu(l) ? (KIND_ICONS[l.kind] || null) : PICNIC_ICON);
+function iconFor(l) {
+  const rang = viaLieux.findIndex((v) => v.id === l.id);
+  if (rang >= 0) return iconEtape(rang + 1);
+  return isPseudoLieu(l) ? (KIND_ICONS[l.kind] || PIN_DEFAUT) : PICNIC_ICON;
+}
 
 /* --- Doublons : un import OSM qui redit un lieu déjà décrit ailleurs ----- */
 // OSM recoupe largement les sources de référence : une aire de jeux tombe
@@ -795,16 +928,12 @@ function nomAffiche(lieu) {
 }
 
 /**
- * Recale l'épingle du meneur sur le barycentre de son groupe. L'épingle ne
- * change pas (plus de pastille numérotée) : le compte se lit dans l'infobulle,
- * rebâtie ici à chaque nouveau membre.
+ * Rien à recaler ici : l'épingle d'un meneur est un point de la source GeoJSON,
+ * dont la position (`posDe`) et l'infobulle (`nomAffiche`) sont relues à chaque
+ * `setData`. La fonction reste comme point d'accroche du regroupement — c'est
+ * `rebuildPins()`, en fin de lot, qui publie le barycentre à jour.
  */
-function majMeneur(lieu) {
-  const m = markersById.get(lieu.id);
-  if (!m) return;
-  m.setLatLng([lieu.groupe.lat, lieu.groupe.lon]);
-  m.unbindTooltip().bindTooltip(nomAffiche(lieu), { direction: 'top' });
-}
+function majMeneur() { pinsPerimes = true; }
 
 /**
  * Rattache un lieu au groupe voisin de même thématique, ou en fait un meneur.
@@ -838,32 +967,46 @@ function grouper(lieu) {
   if (cellule) cellule.push(lieu); else groupeGrid.set(k, [lieu]);
 }
 
-/** Crée (sans l'ajouter au cluster) le marker d'un lieu et l'indexe. */
-function createMarkerFor(lieu) {
-  if (typeof lieu.lat !== 'number' || typeof lieu.lon !== 'number') return null;
-  // Un meneur de groupe s'affiche au barycentre de ses membres, pas sur sa
-  // propre coordonnée.
-  const pos = lieu.groupe ? [lieu.groupe.lat, lieu.groupe.lon] : [lieu.lat, lieu.lon];
-  // pique-nique.info → épingle « table » ; station-service → ambre ; reste → bleue.
-  const icon = iconFor(lieu);
-  const marker = icon ? L.marker(pos, { icon }) : L.marker(pos);
-  marker.lieu = lieu;
-  // Largeur fixée : la galerie s'accroche sur la largeur de la piste, qui doit
-  // donc être stable (sinon le snap tombe entre deux photos).
-  marker.bindPopup(() => buildPopupHTML(lieu), { minWidth: 250, maxWidth: 250 });
-  markersById.set(lieu.id, marker);
-  return marker;
+/** Position affichée d'un lieu : le barycentre s'il mène un groupe. */
+const posDe = (l) => (l.groupe ? { lat: l.groupe.lat, lon: l.groupe.lon } : { lat: l.lat, lon: l.lon });
+
+/** Point GeoJSON d'un lieu, tel que la source GL le consomme. */
+function featureDe(lieu) {
+  const p = posDe(lieu);
+  const props = { id: String(lieu.id), icon: iconFor(lieu) };
+  // Infobulle réservée aux meneurs de groupe : c'est le seul cas où l'épingle
+  // en dit moins que le lieu (« 4 tables… » derrière une seule table dessinée).
+  if (lieu.groupe && lieu.groupe.n > 1) props.tip = nomAffiche(lieu);
+  return { type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties: props };
+}
+
+let pinsPerimes = false;
+
+/**
+ * Republie les épingles visibles dans la source active. Remplace la mise à jour
+ * incrémentale de Leaflet (`clusterGroup.addLayers`) : une source GL se
+ * réalimente en bloc, mais le coût est celui d'un parcours de tableau — le
+ * regroupement, lui, est refait dans un worker, hors du fil principal.
+ */
+function rebuildPins() {
+  if (!couchesPretes) { pinsPerimes = true; return; }
+  pinsPerimes = false;
+  const features = [];
+  for (const l of lieux) {
+    if (typeof l.lat !== 'number' || typeof l.lon !== 'number') continue;
+    if (passesFilters(l)) features.push(featureDe(l));
+  }
+  map.getSource(srcActive()).setData({ type: 'FeatureCollection', features });
 }
 
 /**
  * Fusionne un lot de lieux fraîchement chargés (boot ou bbox OSM) : ignore les
- * ids déjà connus (dédoublonnage), crée les markers manquants et ajoute au
- * cluster ceux qui passent les filtres courants — SANS reconstruire tout le
- * cluster (pan fluide). Renvoie le nombre de nouveaux lieux intégrés.
+ * ids déjà connus (dédoublonnage) et republie les épingles. Renvoie le nombre de
+ * nouveaux lieux intégrés.
  * @param {object[]} newLieux items « format liste » de /api/lieux
  */
 function addLieux(newLieux) {
-  const freshMarkers = [];
+  let ajoutes = 0;
   // Deux passes : les lieux de référence (IGN…) doivent être indexés AVANT que
   // les lieux OSM du même lot ne leur soient confrontés — le lot arrive dans
   // l'ordre de Mongo, pas par provenance.
@@ -873,12 +1016,186 @@ function addLieux(newLieux) {
     if (loadedIds.has(l.id)) continue;   // doublon à l'intérieur du lot
     loadedIds.add(l.id);
     lieux.push(l);
+    lieuById.set(l.id, l);
     if (isOsmLieu(l)) { flagDuplicate(l); grouper(l); }
-    const m = createMarkerFor(l);
-    if (m && passesFilters(l)) freshMarkers.push(m);
+    if (passesFilters(l)) ajoutes++;
   }
-  addMarkers(freshMarkers);
-  return newLieux.length ? freshMarkers.length : 0;
+  if (fresh.length) rebuildPins();
+  return newLieux.length ? ajoutes : 0;
+}
+
+/* --------------------------- Couches GL -------------------------------- */
+// Décalage de la popup selon le côté où GL la place : au-dessus d'une épingle
+// haute de 40 px, elle doit dégager la pointe ; sur les côtés, elle s'aligne au
+// milieu du pictogramme.
+const POPUP_OFFSET = {
+  top: [0, 6], bottom: [0, -44], left: [12, -20], right: [-12, -20],
+  'top-left': [8, 6], 'top-right': [-8, 6],
+  'bottom-left': [10, -40], 'bottom-right': [-10, -40],
+};
+
+const layoutPin = (icone) => ({
+  'icon-image': icone,
+  'icon-anchor': 'bottom',
+  // Comme Leaflet : toutes les épingles sont dessinées, aucune n'est écartée
+  // parce qu'une voisine occupe déjà la place.
+  'icon-allow-overlap': true,
+  'icon-ignore-placement': true,
+});
+
+/**
+ * Pose sources, couches et interactions. Appelé une seule fois, après le
+ * chargement du style — `addSource` lève tant qu'il n'est pas prêt.
+ * L'ordre des couches est celui du dessin : tracés en dessous, agrégats, puis
+ * épingles.
+ */
+async function installerCouches() {
+  await chargerPins();
+
+  map.addSource('routes', { type: 'geojson', data: VIDE });
+  map.addLayer({
+    id: 'routes',
+    type: 'line',
+    source: 'routes',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    // L'alternative retenue se distingue par son opacité, lue sur la donnée :
+    // changer de tracé n'est qu'un `setData`, pas une reconstruction de couche.
+    paint: {
+      'line-color': '#2563eb',
+      'line-width': 5,
+      'line-opacity': ['case', ['boolean', ['get', 'sel'], false], 0.9, 0.25],
+    },
+  });
+
+  map.addSource('agg', { type: 'geojson', data: VIDE });
+  map.addLayer({ id: 'agg', type: 'symbol', source: 'agg', layout: layoutPin(PIN_DEFAUT) });
+
+  // Regroupement natif de GL : calculé dans un worker (supercluster), là où
+  // markercluster occupait le fil principal.
+  map.addSource(SRC_GROUPES, {
+    type: 'geojson',
+    data: VIDE,
+    cluster: true,
+    clusterRadius: 60,
+    // `clusterMaxZoom` est le dernier zoom OÙ l'on regroupe : un cran sous le
+    // seuil voulu, et en zoom GL (d'où le `- GL_DELTA`).
+    clusterMaxZoom: NO_CLUSTER_ZOOM - GL_DELTA - 1,
+  });
+  map.addSource(SRC_NUS, { type: 'geojson', data: VIDE });
+
+  map.addLayer({
+    id: 'pins-groupes-amas',
+    type: 'symbol',
+    source: SRC_GROUPES,
+    filter: ['has', 'point_count'],
+    // Un amas se dessine comme une épingle ordinaire (pas de pastille chiffrée) :
+    // le clic l'ouvre, et le zoom en découvre le détail.
+    layout: layoutPin(PIN_DEFAUT),
+  });
+  map.addLayer({
+    id: 'pins-groupes',
+    type: 'symbol',
+    source: SRC_GROUPES,
+    filter: ['!', ['has', 'point_count']],
+    layout: layoutPin(['get', 'icon']),
+  });
+  map.addLayer({
+    id: 'pins-nus',
+    type: 'symbol',
+    source: SRC_NUS,
+    layout: { ...layoutPin(['get', 'icon']), visibility: 'none' },
+  });
+
+  for (const id of ['pins-groupes', 'pins-nus']) {
+    map.on('click', id, (e) => {
+      const lieu = lieuById.get(e.features[0].properties.id);
+      if (lieu) ouvrirPopupLieu(lieu);
+    });
+  }
+  map.on('click', 'pins-groupes-amas', (e) => zoomerAmas(e.features[0]));
+  map.on('click', 'agg', (e) => {
+    const [lon, lat] = e.features[0].geometry.coordinates;
+    setVue(lat, lon, Math.max(zoomEntier() + 3, OSM_MIN_ZOOM));
+  });
+  map.on('click', 'routes', (e) => selectRoute(Number(e.features[0].properties.idx), false));
+
+  // Curseur + infobulle : GL n'a pas de `bindTooltip`, c'est une popup sans
+  // cadre que l'on suit à la souris. Seuls les objets qui en portent une
+  // (`tip`) la déclenchent — un meneur de groupe, un agrégat.
+  for (const id of ['pins-groupes', 'pins-groupes-amas', 'pins-nus', 'agg', 'routes']) {
+    map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; cacherInfobulle(); });
+    map.on('mousemove', id, (e) => montrerInfobulle(e));
+  }
+
+  couchesPretes = true;
+  if (pinsPerimes) rebuildPins();
+}
+
+/** Clic sur un amas : on s'approche jusqu'au zoom où il se dissout. */
+async function zoomerAmas(f) {
+  const [lon, lat] = f.geometry.coordinates;
+  try {
+    const z = await map.getSource(SRC_GROUPES).getClusterExpansionZoom(f.properties.cluster_id);
+    map.easeTo({ center: [lon, lat], zoom: Number.isFinite(z) ? z : map.getZoom() + 2 });
+  } catch {
+    map.easeTo({ center: [lon, lat], zoom: map.getZoom() + 2 });
+  }
+}
+
+/* --- Infobulle de survol ------------------------------------------------ */
+const infobulle = new maplibregl.Popup({
+  closeButton: false, closeOnClick: false, className: 'tip-popup', offset: 14,
+});
+function montrerInfobulle(e) {
+  const tip = e.features[0].properties.tip;
+  if (!tip) { cacherInfobulle(); return; }
+  infobulle.setLngLat(e.lngLat).setText(tip).addTo(map);
+}
+function cacherInfobulle() { infobulle.remove(); }
+
+/* --- Popup d'un lieu ---------------------------------------------------- */
+let lieuPopup = null;
+
+/** Ferme la fiche ouverte. `silencieux` saute la remise à zéro du permalink. */
+function fermerPopupLieu(silencieux) {
+  if (!lieuPopup) return;
+  const p = lieuPopup;
+  lieuPopup = null;
+  if (silencieux) p.off('close', surFermeturePopup);
+  p.remove();
+}
+
+function surFermeturePopup() {
+  lieuPopup = null;
+  if (openLieuId) { openLieuId = null; syncURL(); }   // C5
+}
+
+/**
+ * Ouvre la fiche d'un lieu. Remplace `bindPopup` : GL ne rattache pas de popup
+ * à un symbole, c'est le clic sur la couche qui l'ouvre — et une seule à la fois.
+ */
+function ouvrirPopupLieu(lieu) {
+  fermerPopupLieu(true);
+  const pos = posDe(lieu);
+  const root = buildPopupHTML(lieu);
+  // Largeur fixée : la galerie s'accroche sur la largeur de la piste, qui doit
+  // donc être stable (sinon le snap tombe entre deux photos).
+  lieuPopup = new maplibregl.Popup({ maxWidth: '250px', offset: POPUP_OFFSET, className: 'popup-lieu' })
+    .setLngLat([pos.lon, pos.lat])
+    .setDOMContent(root)
+    .addTo(map);
+  lieuPopup.on('close', surFermeturePopup);
+
+  openLieuId = lieu.id;                 // C5
+  syncURL();
+  setupGallery(root);
+  loadNotation(lieu.id, root.querySelector('[data-notation]'));
+  if (selectedRouteLine) loadEtape(lieu, root.querySelector('[data-etape]'));
+  const btn = root.querySelector('[data-etape-btn]');
+  if (btn) btn.addEventListener('click', () => toggleEtape(lieu, btn));
+  setupCopyId(root.querySelector('[data-copy-id]'));
+  signalPhotoNeed(lieu.id);
 }
 
 // --- Chargement par bbox des pseudo-aires OSM (potentiellement 50k+) ---
@@ -939,17 +1256,15 @@ async function fetchLieux(url, signal) {
 // les seules zones couvertes par pique-nique.info, la carte était vide au moindre
 // dézoom. Le serveur renvoie donc des COMPTES par cellule (`/api/lieux/clusters`)
 // que l'on dessine comme des pastilles cliquables.
-const aggGroup = L.layerGroup().addTo(map);
 let lastAggKey = null;
 let aggTimer = null;              // rafraîchissement différé (coalesce les rafales)
 let aggAbort = null;              // requête en vol, annulée dès qu'une plus récente part
 
-// Épingle bleue Leaflet par défaut, la même que celle dont markercluster
-// habillait déjà ses groupes : un agrégat doit se lire comme un agrégat, où
-// qu'il soit. Le compte va dans l'infobulle et non dans l'épingle — inscrit
-// dessus, il fabriquait des pastilles de tailles inégales qui se chevauchaient
-// et masquaient le fond de carte.
-const AGG_ICON = new L.Icon.Default();
+// Un agrégat porte la goutte bleue, la même que les amas de la source
+// regroupée : un agrégat doit se lire comme un agrégat, où qu'il soit. Le compte
+// va dans l'infobulle et non dans l'épingle — inscrit dessus, il fabriquait des
+// pastilles de tailles inégales qui se chevauchaient et masquaient le fond.
+const viderAgg = () => { if (couchesPretes) map.getSource('agg').setData(VIDE); };
 
 /**
  * Aligne les agrégats sur l'état courant. Point d'entrée unique : le nettoyage
@@ -970,9 +1285,9 @@ function syncClusters() {
   // épingles à Orléans ou à Genève pour un Metz → Vareilles, exactement ce que
   // le filtre d'itinéraire sert à écarter. Les aires du trajet, elles, sont
   // chargées une par une par `loadOsmForRoute`, quel que soit le zoom.
-  if (map.getZoom() >= OSM_MIN_ZOOM || selectedRouteLine) {
+  if (zoomEntier() >= OSM_MIN_ZOOM || selectedRouteLine) {
     cancelClusters();
-    aggGroup.clearLayers();
+    viderAgg();
     // La clé est remise à zéro même quand le groupe était déjà vide : sinon un
     // abandon (ci-dessous) laisse la clé de la vue courante en place et plus
     // rien ne se redessine quand le trajet est effacé.
@@ -993,8 +1308,11 @@ function cancelClusters() {
 /** Charge et dessine les agrégats de la vue (en deçà du zoom des points). */
 async function loadClusters() {
   aggTimer = null;
-  const z = map.getZoom();
-  if (z >= OSM_MIN_ZOOM || selectedRouteLine) { cancelClusters(); aggGroup.clearLayers(); lastAggKey = null; return; }
+  // Zoom ENTIER : le serveur arrondit de toute façon pour choisir la taille de
+  // cellule, et le zoom continu de GL fabriquerait sinon une clé différente à
+  // chaque cran de molette.
+  const z = zoomEntier();
+  if (z >= OSM_MIN_ZOOM || selectedRouteLine) { cancelClusters(); viderAgg(); lastAggKey = null; return; }
   const b = map.getBounds();
   const eq = [...activeEq].sort().join(',');
   // Les agrégats doivent suivre les MÊMES filtres que les épingles, sans quoi
@@ -1021,16 +1339,18 @@ async function loadClusters() {
     // fait par `updateMarkers()` à son arrivée serait annulé ici. On revalide
     // donc l'état après la réponse — trajet tracé ou zoom repassé au-dessus du
     // seuil, on jette la réponse.
-    if (map.getZoom() >= OSM_MIN_ZOOM || selectedRouteLine) { lastAggKey = null; return; }
-    aggGroup.clearLayers();
-    for (const c of data.clusters || []) {
-      L.marker([c.lat, c.lon], { icon: AGG_ICON, zIndexOffset: -500 })
-        .bindTooltip(`${c.n.toLocaleString('fr')} lieux — cliquez pour zoomer`, { direction: 'top' })
-        // Le clic zoome sur la cellule : c'est le seul moyen d'atteindre les
-        // points, qui ne se chargent qu'à partir d'OSM_MIN_ZOOM.
-        .on('click', () => map.setView([c.lat, c.lon], Math.max(z + 3, OSM_MIN_ZOOM)))
-        .addTo(aggGroup);
-    }
+    if (zoomEntier() >= OSM_MIN_ZOOM || selectedRouteLine) { lastAggKey = null; return; }
+    if (!couchesPretes) { lastAggKey = null; return; }
+    // Le clic (câblé sur la couche `agg`) zoome sur la cellule : c'est le seul
+    // moyen d'atteindre les points, qui ne se chargent qu'à partir d'OSM_MIN_ZOOM.
+    map.getSource('agg').setData({
+      type: 'FeatureCollection',
+      features: (data.clusters || []).map((c) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
+        properties: { tip: `${c.n.toLocaleString('fr')} lieux — cliquez pour zoomer` },
+      })),
+    });
   } catch (err) {
     // Une requête abandonnée n'est pas un échec : la suivante est déjà partie,
     // et c'est elle qui porte la clé courante — on ne touche donc à rien.
@@ -1042,7 +1362,7 @@ async function loadClusters() {
 
 /** Charge les pseudo-aires OSM de la vue courante (au-delà du zoom seuil). */
 async function loadOsmForView() {
-  if (map.getZoom() < OSM_MIN_ZOOM) return;      // vue trop large : agrégats seuls
+  if (zoomEntier() < OSM_MIN_ZOOM) return;       // vue trop large : agrégats seuls
   const b = map.getBounds();
   if (bboxContains(lastOsmBbox, b)) return;      // déjà couvert par un chargement précédent
   lastOsmBbox = { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() };
@@ -1127,46 +1447,23 @@ function recomputeRouteCandidates() {
   routeCandidateIds = ids;
 }
 
+/**
+ * Republie les épingles après un changement de filtre, d'étape ou de trajet.
+ * La popup ouverte, elle, survit : GL ne la rattache à aucun symbole, donc
+ * reconstruire la source ne la ferme pas — tout le va-et-vient de réouverture
+ * qu'imposait markercluster (`pendingReopenId`, attente du rendu du marker)
+ * disparaît avec Leaflet.
+ */
 function updateMarkers() {
-  // `clearLayers` ferme la popup ouverte (Leaflet ferme la popup d'un layer
-  // retiré) : on mémorise le lieu pour la rouvrir juste après. `pendingReopenId`
-  // couvre le cas de deux reconstructions rapprochées (ajout d'étape → recalcul
-  // du trajet), la seconde survenant avant que la première n'ait pu rouvrir.
-  const reopenId = openLieuId || pendingReopenId;
   // Trajet tracé → épingles individuelles (le couloir a déjà réduit le nombre
   // d'aires) ; sinon regroupement classique.
   setClustering(!selectedRouteLine);
-  clusterGroup.clearLayers();
-  plainGroup.clearLayers();
-  const visible = [];
-  for (const lieu of lieux) {
-    const marker = markersById.get(lieu.id);
-    if (marker && passesFilters(lieu)) visible.push(marker);
-  }
-  addMarkers(visible);
+  rebuildPins();
   // Les agrégats suivent l'état du trajet : ils disparaissent dès qu'un
   // itinéraire est tracé et reviennent quand on l'efface. Sans cet appel, il
   // fallait attendre un déplacement de carte pour que ça se voie. L'effacement
   // est immédiat, seul le rechargement est différé.
   syncClusters();
-  if (reopenId) { pendingReopenId = reopenId; reopenPopup(reopenId); }
-}
-
-/**
- * Rouvre la popup fermée par une reconstruction du cluster (ex. ajout d'une
- * étape depuis la popup elle-même). `chunkedLoading` ajoutant les markers de
- * façon asynchrone, on attend que celui-ci soit rendu (`_icon`) — s'il finit
- * clusterisé ou filtré, on renonce silencieusement.
- */
-function reopenPopup(id, attempt = 0) {
-  if (pendingReopenId !== id) return;      // une autre popup a pris la main
-  const m = markersById.get(id);
-  if (m && !m._icon && !m.__parent && attempt < 20) {
-    setTimeout(() => reopenPopup(id, attempt + 1), 50);
-    return;
-  }
-  pendingReopenId = null;
-  if (m && m._icon && activeGroup().hasLayer(m)) m.openPopup();
 }
 
 /* --------------------------- Popup ------------------------------------- */
@@ -1328,21 +1625,8 @@ function escapeHtml(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-map.on('popupopen', (e) => {
-  const marker = e.popup._source;
-  if (!marker || !marker.lieu) return; // popups « ville » gérées à part
-  const lieu = marker.lieu;
-  openLieuId = lieu.id;                 // C5
-  syncURL();
-  const root = e.popup.getElement();
-  setupGallery(root);
-  loadNotation(lieu.id, root.querySelector('[data-notation]'));
-  if (selectedRouteLine) loadEtape(lieu, root.querySelector('[data-etape]'));
-  const btn = root.querySelector('[data-etape-btn]');
-  if (btn) btn.addEventListener('click', () => toggleEtape(lieu, btn));
-  setupCopyId(root.querySelector('[data-copy-id]'));
-  signalPhotoNeed(lieu.id);
-});
+// (l'ouverture d'une fiche est câblée dans `ouvrirPopupLieu`, plus haut : GL
+// n'émet pas d'événement `popupopen` global, c'est nous qui ouvrons la popup.)
 
 // Fiches déjà signalées dans cette session : rouvrir une popup ne doit pas
 // re-solliciter le serveur.
@@ -1382,43 +1666,22 @@ function setupCopyId(btn) {
     restore = setTimeout(() => { btn.innerHTML = original; btn.classList.remove('copied'); }, 1400);
   });
 }
-map.on('popupclose', (e) => {
-  const marker = e.popup._source;
-  if (marker && marker.lieu && marker.lieu.id === openLieuId) {
-    openLieuId = null;                  // C5
-    syncURL();
-  }
-});
-
-// C6 — restauration du lieu ouvert au chargement.
-// `chunkedLoading` ajoute les markers au cluster de façon asynchrone : on attend
-// que le marker soit intégré avant de dézoomer dessus.
-async function restoreOpenLieu(attempt = 0) {
+// C6 — restauration du lieu ouvert au chargement. Plus d'attente du rendu :
+// la fiche ne dépend plus d'un marker posé par le cluster, seulement du lieu.
+async function restoreOpenLieu() {
   const id = initialParams.get('lieu');
   if (!id) return;
-  let marker = markersById.get(id);
+  let lieu = lieuById.get(id);
   // Lieu pas encore chargé : c'est le cas courant des pseudo-aires OSM, qui
   // n'arrivent que par bbox une fois la carte positionnée. On va chercher la
   // fiche pour pouvoir rouvrir la popup tout de suite.
-  if (!marker && attempt === 0) {
+  if (!lieu) {
     try {
       const res = await fetch(`/api/lieux/${encodeURIComponent(id)}`);
-      if (res.ok) { addLieux([await res.json()]); marker = markersById.get(id); }
+      if (res.ok) { addLieux([await res.json()]); lieu = lieuById.get(id); }
     } catch { /* hors ligne : on retentera au prochain chargement */ }
   }
-  if (!marker) return;
-  // Le lieu peut être masqué par un filtre actif : on l'affiche quand même,
-  // c'est lui que l'URL demande explicitement.
-  if (!activeGroup().hasLayer(marker)) addMarkers([marker]);
-  // `zoomToShowLayer` a besoin que le marker soit rendu (_icon) ou déjà clusterisé
-  // (__parent). Avec chunkedLoading, ces champs n'existent qu'après traitement du
-  // chunk — sinon zoomToShowLayer pose un listener `moveend` qui ne se déclenche
-  // jamais et la popup ne s'ouvre pas.
-  if (!marker._icon && !marker.__parent && attempt < 50) {
-    setTimeout(() => restoreOpenLieu(attempt + 1), 100);
-    return;
-  }
-  showMarker(marker);
+  if (lieu) showLieu(id);
 }
 
 /* --------------------------- Notation ---------------------------------- */
@@ -1572,17 +1835,12 @@ function applyEtapes() {
   if (hasItinerary()) computeRoute({ fit: false });
 }
 
-/** Repeint les markers des étapes en pin orange numéroté, restaure les autres. */
+/**
+ * Repeint les épingles des étapes en goutte orange numérotée. L'icône est une
+ * propriété de la donnée (`iconFor` lit `viaLieux`) : il suffit de republier.
+ */
 function refreshEtapeIcons() {
-  for (const id of etapeStyledIds) {
-    const m = markersById.get(id);
-    if (m && m.lieu) m.setIcon(iconFor(m.lieu) || new L.Icon.Default());
-  }
-  etapeStyledIds.clear();
-  viaLieux.forEach((v, i) => {
-    const m = markersById.get(v.id);
-    if (m) { m.setIcon(makePinIcon('#ea580c', String(i + 1))); etapeStyledIds.add(v.id); }
-  });
+  rebuildPins();
 }
 
 /** Liste départ → étapes (réordonnables) → arrivée, sous les tracés proposés. */
@@ -1715,7 +1973,7 @@ function startEtapeDrag(e, li) {
 /** Recentre la carte sur une étape et ouvre sa popup (si son marker existe). */
 function focusEtape(id) {
   const v = viaLieux.find((x) => x.id === id);
-  showMarker(markersById.get(id), v && [v.lat, v.lon], 15);
+  showLieu(id, v && [v.lat, v.lon], 15);
 }
 
 /**
@@ -1868,16 +2126,9 @@ function setupAutocomplete(input, suggEl, { includeLocal, onPick, onFreeText }) 
 setupAutocomplete($('searchInput'), $('searchSuggestions'), {
   includeLocal: true,
   onPick: (it) => {
-    if (it.type === 'lieu') {
-      const marker = markersById.get(it.id);
-      if (marker) {
-        map.setView([it.lat, it.lon], 14);
-        showMarker(marker);
-        return;
-      }
-    }
+    if (it.type === 'lieu' && lieuById.has(it.id)) { showLieu(it.id, [it.lat, it.lon], 14); return; }
     // Ville (ou lieu introuvable) : recentre + popup avec bouton itinéraire (S4).
-    map.setView([it.lat, it.lon], 14);
+    setVue(it.lat, it.lon, 14);
     openCityPopup(it);
   },
   onFreeText: (q) => validateFreeText(q),  // S5
@@ -1887,12 +2138,7 @@ setupAutocomplete($('searchInput'), $('searchSuggestions'), {
 async function validateFreeText(q) {
   if (!q) return;
   const local = localSearch(q)[0];
-  if (local) {
-    const marker = markersById.get(local.id);
-    map.setView([local.lat, local.lon], 15);
-    showMarker(marker);
-    return;
-  }
+  if (local) { showLieu(local.id, [local.lat, local.lon], 15); return; }
   // Repli Nominatim. PAS de `countrycodes` : la carte couvre l'Europe, et un
   // filtre France faisait répondre « Ville non trouvée » sur Esch-sur-Sûre.
   // `viewbox` (sans `bounded`) privilégie simplement ce que l'utilisateur
@@ -1905,7 +2151,7 @@ async function validateFreeText(q) {
     const d = await fetch(url).then((r) => r.json());
     if (d && d.length) {
       const lat = parseFloat(d[0].lat), lon = parseFloat(d[0].lon);
-      map.setView([lat, lon], 13);
+      setVue(lat, lon, 13);
       openCityPopup({ lat, lon, label: d[0].display_name });
       return;
     }
@@ -1914,19 +2160,22 @@ async function validateFreeText(q) {
 }
 
 // S4 — popup au point avec « Itinéraire depuis ici ».
+let cityPopup = null;
 function openCityPopup(it) {
-  const html = `<div class="popup-title">${escapeHtml(it.label)}</div>
+  const el = document.createElement('div');
+  el.innerHTML = `<div class="popup-title">${escapeHtml(it.label)}</div>
     <button class="pop-itin mini-btn" style="margin-top:6px">🧭 Itinéraire depuis ici</button>`;
-  const popup = L.popup({ minWidth: 180 }).setLatLng([it.lat, it.lon]).setContent(html).openOn(map);
-  setTimeout(() => {
-    const btn = popup.getElement()?.querySelector('.pop-itin');
-    if (btn) btn.addEventListener('click', () => {
-      switchMode('itineraire');
-      setDeparture({ lat: it.lat, lon: it.lon, label: it.label });
-      map.closePopup(popup);
-    });
-  }, 0);
+  fermerPopupVille();
+  cityPopup = new maplibregl.Popup({ maxWidth: '220px', offset: 12 })
+    .setLngLat([it.lon, it.lat]).setDOMContent(el).addTo(map);
+  cityPopup.on('close', () => { cityPopup = null; });
+  el.querySelector('.pop-itin').addEventListener('click', () => {
+    switchMode('itineraire');
+    setDeparture({ lat: it.lat, lon: it.lon, label: it.label });
+    fermerPopupVille();
+  });
 }
+function fermerPopupVille() { if (cityPopup) { cityPopup.remove(); cityPopup = null; } }
 
 /* --------------------------- Départ / Arrivée -------------------------- */
 setupAutocomplete($('fromInput'), $('fromSuggestions'), {
@@ -1963,7 +2212,7 @@ document.querySelectorAll('.clear-btn').forEach((btn) => {
     target.value = '';
     if (target.id === 'fromInput') fromPt = null;
     if (target.id === 'toInput') toPt = null;
-    if (target.id === 'searchInput') map.closePopup(); // « vide » la carte du popup de recherche
+    if (target.id === 'searchInput') fermerPopupVille(); // « vide » la carte du popup de recherche
     const sugg = target.parentElement.querySelector('.suggestions');
     if (sugg) sugg.classList.remove('open');
     target.focus();
@@ -2113,9 +2362,8 @@ function clearItinerary() {
   baseRoute = null; baseRouteKey = '';
   refreshEtapeIcons();   // rend leurs pins d'origine aux anciennes étapes
   renderEtapes();        // masque la liste (plus de trajet)
-  routeLayers.forEach((l) => map.removeLayer(l));
-  routeLayers = [];
-  hourGroup.clearLayers();
+  effacerTraces();
+  effacerJalons();
   routes = [];
   selectedRouteIndex = 0;
   selectedRouteLine = null;
@@ -2143,7 +2391,11 @@ $('btnClearItin').addEventListener('click', clearItinerary);
 // que deux heures d'autoroute. Mesuré sur un Vareilles → Le Conquet, la première
 // heure fait 68 km et la sixième 96 ; un jalon posé au prorata des kilomètres
 // tombait 21 km trop loin dès la première heure.
-const hourGroup = L.layerGroup().addTo(map);
+// Les jalons restent des marqueurs DOM : ils sont une poignée, portent du texte
+// de longueur variable (« 10 h ») et se recentrent en CSS — un symbole GL
+// demanderait un serveur de glyphes pour rien.
+let hourMarkers = [];
+const effacerJalons = () => { hourMarkers.forEach((m) => m.remove()); hourMarkers = []; };
 const HEURE = 3600;
 // Arrêt forfaitaire à chaque étape : on ne fait pas que passer devant un lieu de
 // pique-nique, on s'y arrête. Sans ce décompte, tous les jalons postérieurs à
@@ -2242,7 +2494,7 @@ function indexEtapes(legs, poids, annote) {
 }
 
 function renderHourMarks(route) {
-  hourGroup.clearLayers();
+  effacerJalons();
   if (!route) return;
   const ch = routeChrono(route);
   if (!ch || ch.total < HEURE) return;
@@ -2251,25 +2503,29 @@ function renderHourMarks(route) {
     const p = ch.at(t);
     // Heure de départ connue → l'heure qu'il sera ; sinon le temps écoulé.
     const texte = depart == null ? `${t / HEURE} h` : fmtHeure(depart * 60 + t);
-    L.marker([p.lat, p.lon], {
-      // Non interactif : un clic doit continuer d'atteindre le tracé (qui change
-      // d'alternative) ou la carte, jamais l'étiquette.
-      interactive: false,
-      icon: L.divIcon({
-        className: 'hour-mark',
-        html: `<div class="hour-pill">${texte}</div>`,
-        iconSize: [0, 0],          // la pastille se centre elle-même en CSS
-      }),
-    }).addTo(hourGroup);
+    // Non interactif (`pointer-events` neutralisé en CSS) : un clic doit
+    // continuer d'atteindre le tracé (qui change d'alternative) ou la carte,
+    // jamais l'étiquette.
+    hourMarkers.push(new maplibregl.Marker({
+      element: elementMarqueur(`<div class="hour-pill">${texte}</div>`, 'hour-mark'),
+      anchor: 'center',
+    }).setLngLat([p.lon, p.lat]).addTo(map));
   }
 }
 
+/** Publie les tracés dans la source `routes` (un trait par alternative). */
 function drawRoutes() {
-  routeLayers.forEach((l) => map.removeLayer(l));
-  routeLayers = routes.map((r) =>
-    L.geoJSON(r.geometry, { style: { color: '#2563eb', weight: 5, opacity: 0.25 } }).addTo(map));
-  routeLayers.forEach((layer, i) => layer.on('click', () => selectRoute(i, false)));
+  if (!couchesPretes) return;
+  map.getSource('routes').setData({
+    type: 'FeatureCollection',
+    features: routes.map((r, i) => ({
+      type: 'Feature',
+      geometry: r.geometry,
+      properties: { idx: i, sel: i === selectedRouteIndex },
+    })),
+  });
 }
+const effacerTraces = () => { if (couchesPretes) map.getSource('routes').setData(VIDE); };
 
 function renderRouteList() {
   const ul = $('routeList');
@@ -2284,8 +2540,7 @@ function renderRouteList() {
 
 function selectRoute(i, fit) {
   selectedRouteIndex = i;
-  routeLayers.forEach((layer, k) =>
-    layer.setStyle({ opacity: k === i ? 0.9 : 0.25 }));
+  drawRoutes();              // l'opacité se lit sur la donnée (`sel`)
   const r = routes[i];
   // Détail par tronçon (un leg entre chaque waypoint) → temps/distance d'étape à étape.
   routeLegs = r.legs || [];
@@ -2297,7 +2552,10 @@ function selectRoute(i, fit) {
   // Ligne simplifiée (tolérance ~0.003° ≈ 300 m) : divise par ~10-50 le nombre de
   // segments, donc autant le coût de pointToLineDistance, sans fausser un filtre ≥ 5 km.
   simplifiedRouteLine = turf.simplify(selectedRouteLine, { tolerance: 0.003, highQuality: false });
-  if (fit) map.fitBounds(routeLayers[i].getBounds(), { padding: [40, 40] });
+  if (fit) {
+    const [w, s, e, n] = turf.bbox(selectedRouteLine);
+    map.fitBounds([[w, s], [e, n]], { padding: 40, animate: false });
+  }
   renderRouteList();
   recomputeRouteCandidates();
   updateMarkers();
@@ -2520,19 +2778,6 @@ const CROSSHAIR_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="non
   <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"></circle>
 </svg>`;
 
-// Ajoute un bouton « ma position » dans la même barre que le zoom.
-function addLocateButton(zoomCtrl) {
-  const container = zoomCtrl.getContainer(); // .leaflet-control-zoom.leaflet-bar
-  const btn = L.DomUtil.create('a', 'leaflet-control-zoom-locate', container);
-  btn.href = '#';
-  btn.title = 'Focus sur ma position';
-  btn.setAttribute('role', 'button');
-  btn.setAttribute('aria-label', 'Focus sur ma position');
-  btn.innerHTML = CROSSHAIR_SVG;
-  L.DomEvent.disableClickPropagation(btn);
-  L.DomEvent.on(btn, 'click', (e) => { L.DomEvent.stop(e); locateMe(); });
-}
-
 // Icône « layers » (SVG inline) pour le bouton de fond de carte.
 const LAYERS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
@@ -2541,31 +2786,54 @@ const LAYERS_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
 </svg>`;
 
 let layerMenuEl = null;
-// Ajoute le bouton « fond de carte » dans la barre de zoom (à la suite du zoom + cible).
-function addLayersButton(zoomCtrl) {
-  const btn = L.DomUtil.create('a', 'leaflet-control-zoom-layers', zoomCtrl.getContainer());
-  btn.href = '#';
-  btn.title = 'Fond de carte (plan, satellite…)';
-  btn.setAttribute('role', 'button');
-  btn.setAttribute('aria-label', 'Fond de carte');
-  btn.innerHTML = LAYERS_SVG;
-  L.DomEvent.disableClickPropagation(btn);
-  L.DomEvent.on(btn, 'click', (e) => { L.DomEvent.stop(e); toggleLayerMenu(); });
+
+/**
+ * Barre de contrôles maison (zoom, ma position, fond de carte), en bas à gauche.
+ * Écrite à la main plutôt qu'assemblée autour du `NavigationControl` de GL :
+ * les trois boutons vivaient déjà dans une seule barre du temps de Leaflet, et
+ * les greffer sur un contrôle tiers demandait d'aller chercher son conteneur
+ * privé. Le balisage reste celui que le CSS de GL habille (`maplibregl-ctrl`).
+ */
+function bouton(parent, classe, titre, html, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = classe;
+  b.title = titre;
+  b.setAttribute('aria-label', titre);
+  b.innerHTML = html;
+  b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+  parent.appendChild(b);
+  return b;
 }
+
+function addControls() {
+  const groupe = document.createElement('div');
+  groupe.className = 'maplibregl-ctrl maplibregl-ctrl-group carte-ctrl';
+  bouton(groupe, 'ctrl-btn', 'Zoom avant', '<span aria-hidden="true">+</span>', () => map.zoomIn());
+  bouton(groupe, 'ctrl-btn', 'Zoom arrière', '<span aria-hidden="true">−</span>', () => map.zoomOut());
+  bouton(groupe, 'ctrl-btn ctrl-locate', 'Focus sur ma position', CROSSHAIR_SVG, locateMe);
+  bouton(groupe, 'ctrl-btn ctrl-layers', 'Fond de carte (plan, satellite…)', LAYERS_SVG, () => toggleLayerMenu());
+  map.addControl({ onAdd: () => groupe, onRemove: () => groupe.remove() }, 'bottom-left');
+}
+
 // Construit le menu de choix de fond (posé dans le conteneur carte, en bas-gauche).
 function buildLayerMenu() {
-  const el = L.DomUtil.create('div', 'layer-menu', map.getContainer());
+  const el = document.createElement('div');
+  el.className = 'layer-menu';
   el.style.display = 'none';
   for (const s of BASE_STYLES) {
-    const item = L.DomUtil.create('button', 'layer-item', el);
+    const item = document.createElement('button');
+    item.className = 'layer-item';
     item.dataset.name = s.key;
     item.title = s.key;
     item.innerHTML =
       `<img class="layer-thumb" src="${previewUrl(s)}" alt="" loading="lazy" />` +
       `<span class="layer-name">${s.short}</span>`;
-    L.DomEvent.on(item, 'click', (e) => { L.DomEvent.stop(e); switchBaseLayer(s.key); });
+    item.addEventListener('click', (e) => { e.stopPropagation(); switchBaseLayer(s.key); });
+    el.appendChild(item);
   }
-  L.DomEvent.disableClickPropagation(el);
+  el.addEventListener('click', (e) => e.stopPropagation());
+  map.getContainer().appendChild(el);
   layerMenuEl = el;
   renderLayerMenu();
   map.on('click', () => toggleLayerMenu(false)); // clic carte → ferme
@@ -2586,7 +2854,7 @@ function locateMe() {
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       const { latitude, longitude } = pos.coords;
-      map.setView([latitude, longitude], 14); // recentrage seul, sans marqueur
+      setVue(latitude, longitude, 14); // recentrage seul, sans marqueur
     },
     () => alert('Impossible de vous localiser.'),
   );
@@ -2616,9 +2884,11 @@ function restoreFromURL() {
   if (wanted !== currentBaseName) switchBaseLayer(wanted);
 
   // Carte (C3)
-  const lat = parseFloat(p.get('lat')), lon = parseFloat(p.get('lon')), z = parseInt(p.get('z'), 10);
+  // `parseFloat` et non `parseInt` : GL zoome en continu et écrit des décimales
+  // (un lien venu de la version Leaflet, entier, reste évidemment lisible).
+  const lat = parseFloat(p.get('lat')), lon = parseFloat(p.get('lon')), z = parseFloat(p.get('z'));
   if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(z)) {
-    map.setView([lat, lon], z);
+    setVue(lat, lon, z);
   }
 
   // Équipements (E3)
@@ -2676,7 +2946,6 @@ function restoreFromURL() {
 }
 
 /* ------------------------------- Go ------------------------------------ */
-addLocateButton(zoomControl); // CROSSHAIR_SVG est défini à ce stade
-addLayersButton(zoomControl); // bouton « fond de carte » dans la barre de zoom
+addControls();     // zoom + « ma position » + fond de carte (SVG définis ci-dessus)
 buildLayerMenu();
 boot();

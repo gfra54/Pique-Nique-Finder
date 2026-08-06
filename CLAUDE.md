@@ -84,6 +84,62 @@ No build step, no test suite. JS deps for the frontend load from unpkg CDNs
 mongodb, redis, cheerio, node-cron, cors, helmet, express-rate-limit, dotenv,
 pdfkit, sharp.
 
+## ⚠️ Branch `maplibre` — the map layer is MapLibre GL JS, not Leaflet
+
+This branch exists to **compare** the two renderers; `master` is the Leaflet
+version and stays the reference. Only the map layer changed — API, business
+logic, filters, itinerary, share links, PDF sheet are untouched, and the
+permalink format is deliberately **interchangeable between the two branches**.
+Every bullet below that mentions Leaflet, markercluster, `L.marker` or
+`bindPopup` describes `master`; here is what replaces it:
+
+- **CDN**: `maplibre-gl@5.24.0` (js + css), Leaflet and markercluster dropped.
+  **Version 5, not 6**: 6.0 ships ESM-only (no UMD bundle), which would force
+  `app.js` to become a module.
+- **Zoom convention**: a GL tile is 512 px where Leaflet's is 256, so **GL zoom =
+  Leaflet zoom − 1** at equal scale. The permalink, the aggregate API
+  (`tailleCellule`) and every threshold in the file reason in 256 px zoom.
+  `zoomCarte()` translates one way, `setVue()` the other, and **nothing else
+  calls `map.getZoom()`** — otherwise a link shared between the two branches
+  would no longer point at the same view. `zoomEntier()` rounds it: GL zooms
+  continuously, and a fractional zoom would mint a new aggregate cache key at
+  every notch of the wheel.
+- **Pins are images, not DOM nodes**: `map.addImage()` registers an atlas
+  (`ajouterPin`, drawn at 2× with `pixelRatio: 2`), and a lieu carries the
+  *name* of its icon in `properties.icon`. The drop shadow is **baked into the
+  texture** — GL cannot apply a CSS `drop-shadow` to a symbol. The ~8 px of
+  transparent padding under the tip of the PNG gabarit is cropped at
+  registration (`rogne`), which is what `iconAnchor [13.5, 38]` did in Leaflet.
+- **Two GeoJSON sources instead of two layer groups**: `lieux-groupes`
+  (`cluster: true`, GL clusters in a worker) and `lieux-nus`. A source's cluster
+  options are frozen at creation, so switching = emptying one and filling the
+  other — exactly what `clusterGroup`/`plainGroup` did. `rebuildPins()` is the
+  single publication point; it replaces both `updateMarkers()`'s full rebuild and
+  markercluster's incremental `addLayers`.
+- **Popups**: GL attaches nothing to a symbol, so the layer's `click` handler
+  opens `ouvrirPopupLieu()`, one at a time. The whole reopen dance
+  (`pendingReopenId`, waiting for the marker to render) **disappears** — a popup
+  survives a `setData`. Tooltips (`bindTooltip`) become a frameless hover popup
+  fed by `properties.tip`, set only on group leaders and aggregates.
+- **Routes**: one `routes` source, one line layer, the selected alternative
+  distinguished by a data-driven `line-opacity` (`['case', ['boolean', ['get',
+  'sel'], …]]`). Selecting = `setData`, not rebuilding a layer.
+- **Still DOM markers** (`maplibregl.Marker`): the two route endpoints and the
+  hour marks — a handful of objects, with variable-width text that would
+  otherwise need a glyph server. The style declares **no `glyphs`** on purpose:
+  no layer draws text.
+- **Rotation is off** (`dragRotate`, `pitchWithRotate`, `touchPitch`,
+  `touchZoomRotate.disableRotation()`): the corridor filter, the bboxes and the
+  hour marks all assume a north-up view.
+- **Controls** are hand-written (`addControls`): zoom ±, locate, basemap, in one
+  `maplibregl-ctrl-group`. The six basemaps are **all declared in the style**,
+  one visible — switching is a `setLayoutProperty`, where `setStyle()` would
+  destroy every source, layer and image.
+- **Smoke test**: `public/app.js` was exercised under jsdom with a stubbed
+  MapLibre (module evaluation, boot, grouping, popup click, route computation).
+  It is not committed — a real browser is the only meaningful test of the
+  rendering itself.
+
 ## Architecture notes
 
 - **MongoDB is the database** (`db.js` connects, pings, `process.exit(1)` on
