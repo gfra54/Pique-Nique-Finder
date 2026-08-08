@@ -5,13 +5,13 @@
 // centaines de milliers d'objets OSM qui n'en ont pas. Voir inc/geo/toponymes.js
 // pour le pourquoi et pour les classes retenues.
 //
-// Deux chemins, selon l'échelle — les mêmes que pour les lieux :
+// Deux chemins, selon l'échelle : les mêmes que pour les lieux :
 //   * `--pays=CH`   extrait Geofabrik + osmium (un pays en quelques minutes).
 //                   Réutilise le .pbf en cache s'il a moins de 24 h, donc
 //                   l'enchaîner à `npm run import-pbf -- --pays=CH --garder`
 //                   ne coûte qu'un seul téléchargement.
 //   * `--bbox=w,s,e,n`  Overpass, pour une zone précise (mise au point, correctif
-//                   local) — inutilisable à l'échelle d'un pays.
+//                   local) : inutilisable à l'échelle d'un pays.
 //
 // Idempotent (upsert par `_id`), donc ré-exécutable sans dommage.
 //
@@ -41,7 +41,7 @@ function parseArgs(argv) {
         const codes = String(v || '').toUpperCase().split(',').map((s) => s.trim()).filter(Boolean);
         const inconnus = codes.filter((x) => !EXTRAITS[x]);
         if (!codes.length || inconnus.length) {
-          console.error(`❌ --pays attend ${Object.keys(EXTRAITS).join(' | ')} (reçu : ${v || '—'})`);
+          console.error(`❌ --pays attend ${Object.keys(EXTRAITS).join(' | ')} (reçu : ${v || '-'})`);
           process.exit(1);
         }
         o.pays = codes; break;
@@ -149,7 +149,7 @@ async function main() {
 
   await connect();
   console.log(
-    `🏷️  Index de toponymes — classes : ${Object.entries(CLASSES)
+    `🏷️  Index de toponymes : classes : ${Object.entries(CLASSES)
       .map(([k, c]) => `${k} (≤${c.rayon} m)`).join(', ')}${o.dryRun ? ' · DRY-RUN' : ''}`,
   );
 
@@ -159,7 +159,7 @@ async function main() {
   for (const code of o.pays || []) await importerPays(code, o, stats);
 
   console.log(
-    `\n✅ ${stats.ecrits} toponyme(s) en ${Math.round((Date.now() - t0) / 1000)}s — ` +
+    `\n✅ ${stats.ecrits} toponyme(s) en ${Math.round((Date.now() - t0) / 1000)}s : ` +
     Object.entries(stats.parClasse).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(' · '),
   );
   await close();

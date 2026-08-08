@@ -1,8 +1,8 @@
 // Stockage des photos : objet S3-compatible, ou disque local en repli.
 //
 // Un seul point d'écriture pour tout le projet (chaîne street-level, vue
-// aérienne, script de migration). Les deux modes exposent la même chose —
-// `putPhoto()` renvoie l'URL à écrire en base — de sorte que le reste du code
+// aérienne, script de migration). Les deux modes exposent la même chose :
+// `putPhoto()` renvoie l'URL à écrire en base : de sorte que le reste du code
 // n'a pas à savoir où l'image atterrit.
 //
 // **S3 n'est pas obligatoire.** Tant que les quatre variables indispensables
@@ -30,7 +30,7 @@ export const storageMode = () => (s3Enabled() ? 's3' : 'local');
 /** `osm:n123` → `osm-n123` : utilisable tel quel dans un nom de fichier ou une clé. */
 export const safeName = (id) => String(id).replace(/[^A-Za-z0-9._-]/g, '-');
 
-/** Nom de fichier d'une vue — identique dans les deux modes, d'où la migration triviale. */
+/** Nom de fichier d'une vue : identique dans les deux modes, d'où la migration triviale. */
 export const fileFor = (id, provider) => `${safeName(id)}-${provider}.jpg`;
 
 /** Clé S3 d'un nom de fichier : `<prefix>/<fichier>`. */
@@ -40,7 +40,7 @@ export const keyFromFile = (file) => `${s3conf.prefix ? `${s3conf.prefix}/` : ''
 export const keyFor = (id, provider) => keyFromFile(fileFor(id, provider));
 
 /**
- * URL écrite en base et servie au navigateur — TOUJOURS le chemin local
+ * URL écrite en base et servie au navigateur : TOUJOURS le chemin local
  * `/photos/street/<fichier>`, quel que soit le mode de stockage. Quand S3 est
  * actif, ce chemin est relayé vers le bucket par `inc/photos/proxy.js`.
  * Conséquence voulue : la base ne mentionne aucun hébergeur, et changer de
@@ -128,6 +128,31 @@ export async function putObject(key, buffer, contentType = 'image/jpeg') {
   return publicUrl(key);
 }
 
+/**
+ * Efface une vue, désignée par l'URL écrite en base (`/photos/street/<fichier>`).
+ *
+ * N'est appelé que pour les photos **téléversées depuis le tableau de bord** :
+ * celles-là n'existent nulle part ailleurs, les supprimer de la fiche sans
+ * supprimer les octets ne laisserait qu'un objet que plus rien ne référence.
+ * Le nom de fichier est validé comme dans le proxy : un nom, jamais un chemin.
+ * @returns {Promise<boolean>} false si l'URL n'est pas une URL de photo d'ici
+ */
+export async function supprimerPhoto(url) {
+  const m = /^\/photos\/street\/([A-Za-z0-9._-]+)$/.exec(String(url || ''));
+  if (!m) return false;
+  const file = m[1];
+  if (!s3Enabled()) {
+    await fs.rm(path.join(LOCAL_DIR, file), { force: true });
+    return true;
+  }
+  const [{ DeleteObjectCommand }, client] = await Promise.all([
+    import('@aws-sdk/client-s3'),
+    getClient(),
+  ]);
+  await client.send(new DeleteObjectCommand({ Bucket: s3conf.bucket, Key: keyFromFile(file) }));
+  return true;
+}
+
 /** L'objet existe-t-il déjà ? (reprise d'une migration interrompue) */
 export async function objectExists(key) {
   const [{ HeadObjectCommand }, client] = await Promise.all([
@@ -145,7 +170,7 @@ export async function objectExists(key) {
 
 /**
  * Vérifie la configuration : écrit un petit objet de test, le relit par HTTP
- * public, puis le supprime. Dit précisément ce qui cloche — l'erreur la plus
+ * public, puis le supprime. Dit précisément ce qui cloche : l'erreur la plus
  * fréquente n'est pas l'authentification mais un bucket privé, où l'écriture
  * réussit et l'affichage échoue.
  * @returns {Promise<{ok:boolean, etapes:string[]}>}
@@ -153,16 +178,16 @@ export async function objectExists(key) {
 export async function checkStorage() {
   const etapes = [];
   if (!s3Enabled()) {
-    etapes.push('⚪ S3 non configuré — les photos vont sur le disque local (public/photos/street)');
+    etapes.push('⚪ S3 non configuré : les photos vont sur le disque local (public/photos/street)');
     return { ok: false, etapes };
   }
   const key = `${s3conf.prefix ? `${s3conf.prefix}/` : ''}.verification-picnic.txt`;
   const url = publicUrl(key);
   try {
     await putObject(key, Buffer.from(`picnic ${new Date().toISOString()}\n`), 'text/plain');
-    etapes.push(`🟢 écriture OK — bucket « ${s3conf.bucket} » sur ${s3conf.endpoint}`);
+    etapes.push(`🟢 écriture OK : bucket « ${s3conf.bucket} » sur ${s3conf.endpoint}`);
   } catch (err) {
-    etapes.push(`🔴 écriture REFUSÉE — ${err.name || 'erreur'}: ${err.message}`);
+    etapes.push(`🔴 écriture REFUSÉE : ${err.name || 'erreur'}: ${err.message}`);
     if (/ACL|AccessControlList/i.test(err.message)) {
       etapes.push('   → cet hébergeur refuse les ACL : mettre S3_ACL= (vide) dans .env');
     }
@@ -170,14 +195,14 @@ export async function checkStorage() {
   }
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    if (res.ok) etapes.push(`🟢 lecture publique OK — ${url}`);
+    if (res.ok) etapes.push(`🟢 lecture publique OK : ${url}`);
     else {
-      etapes.push(`🔴 lecture publique HTTP ${res.status} — ${url}`);
+      etapes.push(`🔴 lecture publique HTTP ${res.status} : ${url}`);
       etapes.push('   → le bucket n\'est pas public : les photos ne s\'afficheront pas.');
       etapes.push('   → rendre le bucket public, ou servir via un CDN et renseigner S3_PUBLIC_BASE_URL.');
     }
   } catch (err) {
-    etapes.push(`🔴 lecture publique impossible — ${err.message} (${url})`);
+    etapes.push(`🔴 lecture publique impossible : ${err.message} (${url})`);
   }
   try {
     const [{ DeleteObjectCommand }, client] = await Promise.all([
@@ -187,7 +212,7 @@ export async function checkStorage() {
     await client.send(new DeleteObjectCommand({ Bucket: s3conf.bucket, Key: key }));
     etapes.push('🟢 suppression OK (objet de test retiré)');
   } catch (err) {
-    etapes.push(`🟡 suppression du test impossible — ${err.message} (sans gravité)`);
+    etapes.push(`🟡 suppression du test impossible : ${err.message} (sans gravité)`);
   }
   return { ok: etapes.every((e) => !e.startsWith('🔴')), etapes };
 }

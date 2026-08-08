@@ -62,7 +62,7 @@ export function getZones(pays = PAYS_CODES) {
 }
 
 /**
- * Phase 1 — collecte des ids d'aires d'une zone, avec cache Mongo + TTL.
+ * Phase 1 : collecte des ids d'aires d'une zone, avec cache Mongo + TTL.
  * Le cache (`departements`) est rafraîchi au-delà du TTL pour découvrir les
  * nouvelles aires (différence assumée avec le PHP qui cachait « pour toujours »).
  * En cas d'échec réseau, on retombe sur les ids en cache s'il y en a.

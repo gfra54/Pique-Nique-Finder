@@ -23,7 +23,7 @@ export const isGrabbing = () => grabbing;
 export async function grabLieu(id, { verbose = true, pays } = {}) {
   const log = verbose ? (m) => console.log(m) : () => {};
   const stats = { discovered: 1, inserted: 0, skipped: 0, failed: 0 };
-  log(`🔎 fiche #${id} — scraping forcé…`);
+  log(`🔎 fiche #${id} : scraping forcé…`);
 
   const raw = await scrapeAireDetail(id);
   if (!raw) {
@@ -43,7 +43,7 @@ export async function grabLieu(id, { verbose = true, pays } = {}) {
   stats.inserted = 1;
   const geo = doc.valid ? `${doc.latitude},${doc.longitude}` : '⚠ coords invalides';
   console.log(
-    `   ✚ #${id} « ${raw.nom || '(sans nom)'} » — ${doc.equipementsActifs?.length ?? 0} équip. · ` +
+    `   ✚ #${id} « ${raw.nom || '(sans nom)'} » : ${doc.equipementsActifs?.length ?? 0} équip. · ` +
     `${doc.photos?.length ?? 0} photo(s) · ${geo}`,
   );
   return stats;
@@ -81,11 +81,11 @@ export async function runGrab({
   const overrides = loadCoordsOverrides();
 
   try {
-    // Phase 1 — collecte des ids, département français par département puis
+    // Phase 1 : collecte des ids, département français par département puis
     // province belge. Le pays est retenu par id : c'est la seule occasion de le
     // connaître, la fiche elle-même ne le dit pas.
     const zones = getZones(pays);
-    log(`🗺️  Phase 1 — collecte des ids sur ${zones.length} zones (${pays.join('+')})…`);
+    log(`🗺️  Phase 1 : collecte des ids sur ${zones.length} zones (${pays.join('+')})…`);
     const paysById = new Map();
     const srcLabel = { cache: 'cache frais', fetched: 'récupéré', fallback: 'cache périmé (réseau KO)' };
     for (let d = 0; d < zones.length; d++) {
@@ -102,9 +102,9 @@ export async function runGrab({
     stats.discovered = paysById.size;
     console.log(`🗺️  ${paysById.size} aires découvertes sur ${zones.length} zones (${pays.join('+')})`);
 
-    // Phase 2 — scraping des fiches inconnues.
+    // Phase 2 : scraping des fiches inconnues.
     const total = paysById.size;
-    log(`🔎 Phase 2 — ${total} aires à examiner (scraping des nouvelles)…`);
+    log(`🔎 Phase 2 : ${total} aires à examiner (scraping des nouvelles)…`);
     let n = 0;
     for (const id of ids) {
       n++;
@@ -132,14 +132,14 @@ export async function runGrab({
         const nom = raw.nom || '(sans nom)';
         const nbEq = doc.equipementsActifs?.length ?? 0;
         const geo = doc.valid ? `${doc.latitude},${doc.longitude}` : '⚠ coords invalides';
-        log(`${prefix} ✚ « ${nom} » — ${nbEq} équip. · ${geo}`);
+        log(`${prefix} ✚ « ${nom} » : ${nbEq} équip. · ${geo}`);
       }
       await sleep(throttleMs); // throttle poli
     }
 
     const secs = Math.round((Date.now() - started) / 1000);
     console.log(
-      `✅ grab terminé en ${secs}s — +${stats.inserted} nouvelles, ` +
+      `✅ grab terminé en ${secs}s : +${stats.inserted} nouvelles, ` +
         `${stats.skipped} en cache, ${stats.failed} échecs`,
     );
     return stats;

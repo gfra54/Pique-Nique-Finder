@@ -3,7 +3,7 @@
 // Pourquoi côté serveur : les robots des réseaux sociaux (Facebook, LinkedIn,
 // WhatsApp, Slack, Discord, X) n'exécutent PAS JavaScript. Ils lisent le HTML
 // brut et s'arrêtent là. Poser `document.title` ou injecter des `<meta>` depuis
-// app.js ne change donc rien à l'aperçu partagé — c'est la raison pour laquelle
+// app.js ne change donc rien à l'aperçu partagé : c'est la raison pour laquelle
 // une application monopage n'a jamais de carte correcte sans rendu serveur.
 //
 // Trois contextes, reconnus aux paramètres de l'URL :
@@ -12,8 +12,12 @@
 //   /i/<code>           → un lien court, dont la requête stockée redonne l'un des deux
 import { lieuxCol } from '../../db.js';
 import { config } from '../core/config.js';
+import { adminDe, nomEffectif, descriptionEffective } from '../lieux/admin.js';
 
-const TITRE_DEFAUT = 'Aires de pique-nique en Europe';
+// Le nom de l'application ouvre le titre : c'est lui que cherchent les moteurs
+// et l'examen OAuth de Google, qui exige que le nom déclaré se retrouve à
+// l'identique sur la page d'accueil.
+const TITRE_DEFAUT = 'Pique-Nique Finder : les aires de pique-nique en Europe';
 const DESC_DEFAUT = 'Trouvez le spot parfait pour votre pique-nique : plus d\'un million '
   + 'de tables, aires et coins de nature en Europe, avec photos et itinéraires.';
 
@@ -32,7 +36,7 @@ function couper(texte, max) {
 /**
  * Base publique absolue. `og:image` avec un chemin relatif est ignoré par tous
  * les robots ; il faut une URL complète. `PUBLIC_BASE_URL` a le dernier mot,
- * sinon on la déduit de la requête — ce qui marche tant que le reverse-proxy
+ * sinon on la déduit de la requête : ce qui marche tant que le reverse-proxy
  * pose correctement `X-Forwarded-Proto`.
  */
 export function baseUrl(req) {
@@ -48,14 +52,22 @@ export function baseUrl(req) {
  * niveau rue en premier) : un aperçu social est une vitrine, pas un outil de
  * repérage. La photo de pique-nique.info a été prise par quelqu'un qui trouvait
  * l'endroit joli ; la vue satellite montre le site entier ; le niveau rue, lui,
- * cadre le plus souvent une route et une haie — utile pour se garer, médiocre
+ * cadre le plus souvent une route et une haie : utile pour se garer, médiocre
  * pour donner envie. Il ne sert donc que de dernier recours, un aperçu sans
  * image valant moins qu'un aperçu imparfait.
  */
 export function photoDe(doc) {
-  const propre = doc.photos && doc.photos[0];
+  // Une photo téléversée depuis le tableau de bord passe devant tout : quelqu'un
+  // l'a choisie pour cette fiche. Les photos masquées, elles, ne sortent nulle
+  // part, et surtout pas sur une vitrine.
+  const a = adminDe(doc);
+  const masquees = new Set(a.photosMasquees || []);
+  const ok = (u) => !!u && !masquees.has(u);
+  const ajoutee = (a.photosAjoutees || []).map((p) => p && p.url).find(ok);
+  if (ajoutee) return ajoutee;
+  const propre = (doc.photos || []).find(ok);
   if (propre) return propre;
-  const vues = (doc.photosStreet || []).filter((p) => p && p.url);
+  const vues = (doc.photosStreet || []).filter((p) => p && ok(p.url));
   const aerien = vues.find((p) => p.provider === 'aerien');
   if (aerien) return aerien.url;
   const rue = vues.find((p) => p.provider !== 'aerien');
@@ -63,7 +75,7 @@ export function photoDe(doc) {
 }
 
 // Seuls ces paramètres changent le CONTENU de la page (titre, description,
-// image). Tous les autres — lat, lon, z, eq, panel, dist, near — ne décrivent
+// image). Tous les autres (lat, lon, z, eq, panel, dist, near) ne décrivent
 // que l'état de la carte : deux visiteurs qui regardent la même fiche depuis des
 // zooms différents doivent obtenir le même document.
 //
@@ -95,7 +107,7 @@ export async function contexte(params) {
   if (lieuId) {
     const doc = await lieuxCol().findOne(
       { _id: String(lieuId) },
-      { projection: { nom: 1, description: 1, photos: 1, photosStreet: 1, equipementsActifs: 1, noteAvg: 1, noteCount: 1 } },
+      { projection: { nom: 1, description: 1, photos: 1, photosStreet: 1, equipementsActifs: 1, noteAvg: 1, noteCount: 1, admin: 1 } },
     );
     if (doc) {
       const equip = (doc.equipementsActifs || []).slice(0, 4).join(' · ');
@@ -103,8 +115,8 @@ export async function contexte(params) {
       return {
         type: 'lieu',
         id: String(lieuId),
-        titre: doc.nom || 'Aire de pique-nique',
-        description: couper(note + (doc.description || '') || equip || DESC_DEFAUT, 200),
+        titre: nomEffectif(doc) || 'Aire de pique-nique',
+        description: couper(note + descriptionEffective(doc) || equip || DESC_DEFAUT, 200),
         photo: photoDe(doc),
       };
     }
@@ -141,7 +153,7 @@ export async function contexte(params) {
  * @param {string|null} image URL absolue de l'image (déjà résolue)
  */
 export function balises(ctx, base, url, image) {
-  const titre = ctx.type === 'defaut' ? ctx.titre : `${ctx.titre} — Pique Nique Finder`;
+  const titre = ctx.type === 'defaut' ? ctx.titre : `${ctx.titre}, Pique-Nique Finder`;
   const t = echapper(titre);
   const d = echapper(ctx.description);
   const u = echapper(url);

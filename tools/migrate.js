@@ -32,7 +32,7 @@ async function main() {
   if (!(await readJson(path.join(DATA, '..', 'package.json')))) { /* noop */ }
   const hasData = await fs.stat(DATA).then((s) => s.isDirectory()).catch(() => false);
   if (!hasData) {
-    console.log('ℹ️  Aucun dossier data/ — rien à migrer (nouveau projet).');
+    console.log('ℹ️  Aucun dossier data/ : rien à migrer (nouveau projet).');
     return;
   }
   await connect();

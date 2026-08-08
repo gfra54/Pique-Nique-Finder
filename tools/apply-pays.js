@@ -3,8 +3,8 @@
 // Nécessaire parce que `normalizeLieu` ne s'applique qu'à l'écriture, et que les
 // imports n'y repassent pas (le grab saute les lieux connus, l'import OSM ne
 // réécrit qu'au prochain sweep). Les documents actuels portent soit un `pays`
-// déduit de la zone d'import — donc faux dès qu'une cellule déborde chez le
-// voisin — soit rien du tout.
+// déduit de la zone d'import : donc faux dès qu'une cellule déborde chez le
+// voisin, soit rien du tout.
 //
 // Idempotent : ne réécrit que les documents dont le pays change réellement.
 //
@@ -55,7 +55,7 @@ async function main() {
     stats.lus++;
     const nouveau = paysDe(d.latitude, d.longitude);
     if (!nouveau) stats.sansPays++;
-    parPays[nouveau || '—'] = (parPays[nouveau || '—'] || 0) + 1;
+    parPays[nouveau || '-'] = (parPays[nouveau || '-'] || 0) + 1;
 
     if ((d.pays ?? null) === (nouveau ?? null)) { stats.inchanges++; continue; }
     stats.changes++;
@@ -70,7 +70,7 @@ async function main() {
 
   const secs = Math.round((Date.now() - started) / 1000);
   console.log(
-    `✅ ${stats.lus} lieu(x) en ${secs}s — ${stats.changes} pays corrigé(s), ` +
+    `✅ ${stats.lus} lieu(x) en ${secs}s : ${stats.changes} pays corrigé(s), ` +
     `${stats.inchanges} inchangé(s), ${stats.sansPays} sans pays (hors terres)`,
   );
   console.log('\nRépartition :');

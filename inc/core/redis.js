@@ -2,7 +2,7 @@
 //
 // Contrairement à MongoDB, Redis n'est PAS vital ici : il ne porte qu'une file
 // de travail opportuniste. Une indisponibilité ne doit donc jamais faire tomber
-// le serveur — `getRedis()` renvoie `null`, l'appelant s'en passe, et on ne
+// le serveur : `getRedis()` renvoie `null`, l'appelant s'en passe, et on ne
 // retente qu'au bout de `DOWN_MS` pour ne pas marteler un Redis éteint à chaque
 // clic sur une épingle.
 import { createClient } from 'redis';
@@ -17,7 +17,7 @@ let warned = false;
 function markDown(err) {
   downUntil = Date.now() + DOWN_MS;
   if (!warned) {
-    console.warn(`⚠️  Redis indisponible (${err.message}) — file des photos désactivée`);
+    console.warn(`⚠️  Redis indisponible (${err.message}) : file des photos désactivée`);
     warned = true;
   }
 }

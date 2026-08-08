@@ -1,0 +1,145 @@
+/* Landing page : complète pages.css (dont elle reprend l'ossature et la
+ * palette) avec ce qui lui est propre : le bandeau d'accroche, les chiffres et
+ * la grille de fonctionnalités. Séparée parce qu'une page légale n'a besoin
+ * d'aucune de ces règles, et qu'elle n'a pas à les télécharger.
+ */
+
+/* La landing respire plus large que les pages de texte : ses cartes tiennent à
+   deux ou trois par ligne, ce qu'une colonne de 760 px interdirait. */
+.accueil main { max-width: 980px; }
+
+/* --- Accroche ------------------------------------------------------------ */
+.hero {
+  text-align: center;
+  padding: 40px 0 26px;
+}
+.hero-logo {
+  width: 130px;
+  max-width: 60vw;
+  height: auto;
+  margin: 0 auto 18px;
+  display: block;
+}
+/* Baseline sous le nom : c'est elle qui portait le titre avant que le NOM de
+   l'application ne doive y figurer en toutes lettres (l'examen OAuth de Google
+   cherche ce nom dans le texte rendu, pas dans le <title> ni dans un alt). */
+.hero-baseline {
+  font-size: 22px;
+  font-weight: 650;
+  color: #374151;
+  margin: 0 0 14px;
+}
+
+.hero h1 {
+  font-size: 40px;
+  line-height: 1.15;
+  margin: 0 0 14px;
+}
+.hero-accroche {
+  max-width: 620px;
+  margin: 0 auto 26px;
+  font-size: 18px;
+  color: #374151;
+}
+.hero-sous { font-size: 13px; color: var(--gris); margin: 14px 0 0; }
+
+/* Bouton d'action : le seul élément vert plein de la page, pour qu'il n'ait
+   aucun concurrent visuel, c'est la seule chose à faire ici. */
+.cta {
+  display: inline-block;
+  background: var(--vert);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  text-decoration: none;
+  padding: 14px 30px;
+  border-radius: 11px;
+  box-shadow: 0 4px 14px rgba(22, 163, 74, .32);
+  transition: background .15s, transform .15s, box-shadow .15s;
+}
+.cta:hover {
+  background: var(--vert-fonce);
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(22, 163, 74, .38);
+}
+.cta:active { transform: none; box-shadow: 0 2px 8px rgba(22, 163, 74, .3); }
+
+/* --- Chiffres ------------------------------------------------------------ */
+.chiffres {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 10px 0 8px;
+  padding: 18px 10px;
+  background: #fff;
+  border: 1px solid var(--trait);
+  border-radius: 12px;
+}
+.chiffre { text-align: center; }
+.chiffre strong {
+  display: block;
+  font-size: 23px;
+  font-weight: 750;
+  color: var(--vert-fonce);
+  line-height: 1.2;
+}
+.chiffre span { font-size: 12.5px; color: var(--gris); }
+
+/* --- Grille de fonctionnalités ------------------------------------------- */
+/* `auto-fit` + `minmax` : trois colonnes sur un écran large, deux sur une
+   tablette, une sur un téléphone, sans une seule media query. */
+.cartes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin: 0 0 10px;
+}
+.carte-item {
+  background: #fff;
+  border: 1px solid var(--trait);
+  border-radius: 12px;
+  padding: 18px 18px 6px;
+}
+.carte-ico { font-size: 26px; line-height: 1; margin-bottom: 8px; }
+.carte-item h3 { margin: 0 0 6px; font-size: 16px; }
+.carte-item p { font-size: 14.5px; color: #374151; }
+
+/* Renvoi vers la politique de confidentialité : l'examen OAuth exige un lien
+   « facilement accessible » depuis la page d'accueil, donc autre chose qu'une
+   ligne de pied de page. */
+.lien-confid {
+  background: #fff;
+  border: 1px solid var(--trait);
+  border-left: 4px solid var(--vert);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 14.5px;
+}
+
+/* --- Sources -------------------------------------------------------------- */
+.sources { padding-left: 20px; }
+.sources li { font-size: 15px; }
+.modeste { font-size: 14px; color: var(--gris); }
+
+/* --- Rappel de fin -------------------------------------------------------- */
+.fin {
+  text-align: center;
+  margin: 40px 0 0;
+  padding: 34px 20px 30px;
+  background: #fff;
+  border: 1px solid var(--trait);
+  border-radius: 14px;
+}
+.fin-titre { border: none; padding-top: 0; margin: 0 0 18px; }
+
+@media (max-width: 640px) {
+  .hero { padding: 26px 0 18px; }
+  .hero h1 { font-size: 30px; }
+  .hero-baseline { font-size: 18px; }
+  .hero-accroche { font-size: 16.5px; }
+  /* Deux colonnes plutôt que quatre : à quatre, « 185 000 » passe à la ligne
+     au milieu du nombre, ce qui le rend illisible. */
+  .chiffres { grid-template-columns: repeat(2, 1fr); gap: 16px 10px; }
+  .cta { width: 100%; padding: 15px 20px; }
+}

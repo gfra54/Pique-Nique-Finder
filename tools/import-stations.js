@@ -16,7 +16,7 @@
 // Les deux jeux sont ensuite croisés spatialement : une aire ne reçoit
 // l'équipement « Carburant » que si une station du flux tombe dans son emprise
 // (ou à moins de JOIN_TOLERANCE_M de son contour). Une aire de repos nue reste
-// donc sans carburant — c'est tout l'intérêt d'avoir les deux sources.
+// donc sans carburant : c'est tout l'intérêt d'avoir les deux sources.
 //
 // Idempotent : upsert par `_id`, conçu pour tourner tous les jours en cron.
 //
@@ -33,7 +33,7 @@ import { fetchAires, aireToRaw, IGN_SOURCE } from '../inc/grabber/bdtopo.js';
 // Tolérance de la jointure : une station peut être numérisée juste en marge de
 // l'emprise de l'aire (voie de desserte, relevé plus ancien).
 const JOIN_TOLERANCE_M = 150;
-const GRID_CELL = 0.01; // ~1,1 km — l'index spatial des stations
+const GRID_CELL = 0.01; // ~1,1 km, l'index spatial des stations
 
 /* ----------------------------- Options CLI ----------------------------- */
 function parseArgs() {
@@ -53,7 +53,7 @@ function parseArgs() {
 }
 
 /* --------------------------- Géométrie --------------------------------- */
-/** Distance approchée en mètres (équirectangulaire) — suffisant à 150 m près. */
+/** Distance approchée en mètres (équirectangulaire) : suffisant à 150 m près. */
 function metersBetween(aLat, aLon, bLat, bLon) {
   const dLat = (aLat - bLat) * 111320;
   const dLon = (aLon - bLon) * 111320 * Math.cos(((aLat + bLat) / 2) * Math.PI / 180);
@@ -136,7 +136,7 @@ async function main() {
 
   // Le flux carburants est toujours téléchargé : même en `--aires`, c'est lui
   // qui dit quelles aires distribuent du carburant.
-  console.log(`⛽ Flux prix-carburants${pop ? ` (pop=${pop})` : ''} — téléchargement…`);
+  console.log(`⛽ Flux prix-carburants${pop ? ` (pop=${pop})` : ''}, téléchargement…`);
   const records = await fetchStations({ pop });
   const stations = records.map(stationToRaw).filter(Boolean);
   console.log(
@@ -155,7 +155,7 @@ async function main() {
 
   let airesWritten = 0, airesFuel = 0;
   if (doAires) {
-    console.log('🛣  Aires de repos / de service (IGN BD TOPO) — téléchargement…');
+    console.log('🛣  Aires de repos / de service (IGN BD TOPO) : téléchargement…');
     const features = await fetchAires();
     const aires = features.map(aireToRaw).filter(Boolean);
     console.log(`   ${features.length} emprises, ${aires.length} exploitables`);
@@ -172,13 +172,13 @@ async function main() {
     }
     const repos = aires.filter((a) => a.kind === 'aire-de-repos').length;
     console.log(
-      `   ✓ ${airesWritten} aires écrites (${repos} de repos, ${airesWritten - repos} de service) — ` +
+      `   ✓ ${airesWritten} aires écrites (${repos} de repos, ${airesWritten - repos} de service) : ` +
         `${airesFuel} avec station-service, ${airesWritten - airesFuel} sans`,
     );
   }
 
   const secs = Math.round((Date.now() - started) / 1000);
-  console.log(`✅ import stations terminé en ${secs}s — ${written} stations, ${airesWritten} aires`);
+  console.log(`✅ import stations terminé en ${secs}s : ${written} stations, ${airesWritten} aires`);
   await close();
   process.exit(0);
 }

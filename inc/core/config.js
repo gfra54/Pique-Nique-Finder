@@ -26,6 +26,9 @@ export const config = {
   // déduite de la requête, ce qui suppose un X-Forwarded-Proto correct.
   publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
   adminToken: process.env.ADMIN_TOKEN || '',
+  // Connexion Google (Google Identity Services). Vide = le bouton Google n'est
+  // pas proposé et /api/auth/google refuse tout : l'app doit tourner sans.
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   // File des photos à la demande (Redis + cron in-process).
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
   photoQueueSchedule: process.env.PHOTO_QUEUE_CRON || '* * * * *',

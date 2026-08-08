@@ -16,8 +16,8 @@
 // donc c'est souvent la seule image disponible pour une aire isolée.
 //
 // Fournisseurs « niveau rue » actifs = ceux qui sont configurés :
-//   Panoramax  toujours (aucune clé) — CC-BY-SA, image stockable
-//   Mapillary  si MAPILLARY_TOKEN     — CC-BY-SA, image stockable
+//   Panoramax  toujours (aucune clé) : CC-BY-SA, image stockable
+//   Mapillary  si MAPILLARY_TOKEN, CC-BY-SA, image stockable
 //
 // Par défaut la chaîne s'arrête au PREMIER fournisseur qui répond. Avec
 // `--all`, tous les fournisseurs configurés sont interrogés et chaque vue est
@@ -129,12 +129,12 @@ async function checkProviders() {
     const p = PROVIDERS[name];
     if (!p.available()) {
       const env = { mapillary: 'MAPILLARY_TOKEN' }[name];
-      console.log(`   ⚪ ${name.padEnd(10)} non configuré${env ? ` — renseignez ${env} dans .env` : ''}`);
+      console.log(`   ⚪ ${name.padEnd(10)} non configuré${env ? ` : renseignez ${env} dans .env` : ''}`);
       continue;
     }
     // Erreur classique : coller le « Client secret » au lieu de l'Access Token.
     if (name === 'mapillary' && !/^MLY\|/.test(process.env.MAPILLARY_TOKEN || '')) {
-      console.log('   🔴 mapillary  jeton au mauvais format — attendu « MLY|<id>|<jeton> » ' +
+      console.log('   🔴 mapillary  jeton au mauvais format : attendu « MLY|<id>|<jeton> » ' +
         '(c\'est l\'Access Token, pas le Client secret)');
       continue;
     }
@@ -142,19 +142,19 @@ async function checkProviders() {
       const hit = await p.find(LAT, LNG, { radius: 80 });
       if (!hit) { console.log(`   🟡 ${name.padEnd(10)} clé acceptée, mais aucune photo sur le point test`); continue; }
       const img = await p.fetchImage(hit, 0, {});
-      console.log(`   🟢 ${name.padEnd(10)} OK — photo ${Math.round(img.length / 1024)} ko` +
+      console.log(`   🟢 ${name.padEnd(10)} OK : photo ${Math.round(img.length / 1024)} ko` +
         `${hit.distance != null ? `, à ${hit.distance} m` : ''}${hit.storable ? '' : ' (non stockable)'}`);
     } catch (err) {
-      console.log(`   🔴 ${name.padEnd(10)} ÉCHEC — ${err.message}`);
+      console.log(`   🔴 ${name.padEnd(10)} ÉCHEC : ${err.message}`);
     }
   }
   // La vue aérienne ne demande aucune clé : on vérifie juste qu'elle répond.
   try {
     const a = await fetchAerial(LAT, LNG, {});
-    console.log(`   🟢 ${'aérien'.padEnd(10)} OK — vue satellite ${Math.round(a.image.length / 1024)} ko` +
+    console.log(`   🟢 ${'aérien'.padEnd(10)} OK : vue satellite ${Math.round(a.image.length / 1024)} ko` +
       ` (zoom ${a.zoom}, ~${a.metersPerPixel} m/pixel)`);
   } catch (err) {
-    console.log(`   🔴 ${'aérien'.padEnd(10)} ÉCHEC — ${err.message}`);
+    console.log(`   🔴 ${'aérien'.padEnd(10)} ÉCHEC : ${err.message}`);
   }
   console.log('\n   Documentation des clés : voir .env.modele');
 }
@@ -246,9 +246,9 @@ async function main() {
   }
 
   const secs = Math.round((Date.now() - started) / 1000);
-  const detail = Object.entries(perProvider).map(([p, n]) => `${p}: ${n}`).join(' · ') || '—';
+  const detail = Object.entries(perProvider).map(([p, n]) => `${p}: ${n}`).join(' · ') || '-';
   console.log(
-    `✅ terminé en ${secs}s — ${stats.ok} photo(s) (${detail}), ` +
+    `✅ terminé en ${secs}s : ${stats.ok} photo(s) (${detail}), ` +
       `${stats.vide} sans vue niveau rue, ${stats.erreur} erreur(s)` +
       `${stats.nonStocke ? `, ${stats.nonStocke} non stockée(s) (licence)` : ''}`,
   );

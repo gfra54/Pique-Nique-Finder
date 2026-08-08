@@ -24,7 +24,7 @@ function parseArgs(argv) {
         const codes = String(v || '').toUpperCase().split(',').map((s) => s.trim()).filter(Boolean);
         const bad = codes.filter((c) => !PAYS_CODES.includes(c));
         if (!codes.length || bad.length) {
-          console.error(`❌ --pays attend ${PAYS_CODES.join(' | ')} (reçu : ${v || '—'})`);
+          console.error(`❌ --pays attend ${PAYS_CODES.join(' | ')} (reçu : ${v || '-'})`);
           process.exit(1);
         }
         o.pays = codes;

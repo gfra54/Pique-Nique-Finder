@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Administration — Pique-Nique Finder</title>
+  <!-- Une page d'administration n'a rien à faire dans un index : elle ne
+       s'adresse qu'à trois personnes, et l'API refuse tout le monde d'autre. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" href="/logo.svg" />
+  <link rel="stylesheet" href="/pages.css" />
+  <link rel="stylesheet" href="/admin.css" />
+</head>
+<body class="admin">
+
+<header class="page-entete">
+  <div class="page-entete-in admin-entete-in">
+    <img class="page-logo" src="/logo.svg" alt="" />
+    <span class="page-marque">Administration</span>
+    <span id="quiSuisJe" class="admin-qui"></span>
+    <a class="page-retour" href="/">Retour à la carte →</a>
+  </div>
+</header>
+
+<!-- Trois états possibles au chargement, et un seul est visible à la fois :
+     on ne sait pas encore, on n'a pas le droit, on est chez soi. -->
+<div id="chargement" class="admin-etat">Vérification du compte…</div>
+
+<div id="refus" class="admin-etat admin-refus" hidden>
+  <p><strong>Cette page est réservée aux administrateurs.</strong></p>
+  <p class="admin-refus-detail">
+    Connectez-vous depuis la carte avec un compte administrateur.
+    Le rôle se donne en ligne de commande : <code>npm run admin -- &lt;adresse&gt;</code>.
+  </p>
+  <p><a class="admin-lien" href="/">Retour à la carte</a></p>
+</div>
+
+<main id="dash" hidden>
+  <nav class="admin-onglets">
+    <button class="onglet actif" data-vue="comptes">Comptes</button>
+    <button class="onglet" data-vue="anonymes">Itinéraires sans compte</button>
+    <button class="onglet" data-vue="lieux">Lieux</button>
+  </nav>
+
+  <!-- ------------------------------ Comptes ------------------------------ -->
+  <section id="vueComptes" class="vue">
+    <div class="barre">
+      <input id="qCompte" type="search" placeholder="Filtrer par adresse ou nom…" />
+      <span id="compteInfo" class="barre-info"></span>
+    </div>
+    <div id="listeComptes" class="liste"></div>
+    <button id="plusComptes" class="btn-plus" hidden>Afficher plus de comptes</button>
+
+    <!-- Itinéraires du compte sélectionné : sous la liste, jamais à la place,
+         pour qu'on garde sous les yeux de qui on parle. -->
+    <section id="itinerairesCompte" class="sous-panneau" hidden>
+      <div class="sous-titre">
+        <h2 id="itinTitre"></h2>
+        <button id="itinFermer" class="btn-fin" title="Fermer">×</button>
+      </div>
+      <div id="listeItinCompte" class="liste"></div>
+      <button id="plusItinCompte" class="btn-plus" hidden>Afficher plus d'itinéraires</button>
+    </section>
+  </section>
+
+  <!-- --------------------- Itinéraires sans compte ----------------------- -->
+  <section id="vueAnonymes" class="vue" hidden>
+    <p class="vue-intro">
+      Itinéraires créés sans être connecté : ils n'apparaissent dans la liste de
+      personne, cette page est le seul endroit d'où on les voit.
+    </p>
+    <div id="listeAnonymes" class="liste"></div>
+    <button id="plusAnonymes" class="btn-plus" hidden>Afficher plus d'itinéraires</button>
+  </section>
+
+  <!-- ------------------------------- Lieux ------------------------------- -->
+  <section id="vueLieux" class="vue" hidden>
+    <div class="barre">
+      <input id="qLieu" type="search" placeholder="Identifiant exact, ou début du nom…" />
+      <select id="sourceLieu">
+        <option value="">Toutes les sources</option>
+        <option value="pique-nique.info">pique-nique.info</option>
+        <option value="openstreetmap">OpenStreetMap</option>
+        <option value="ign-bdtopo">IGN BD TOPO</option>
+        <option value="prix-carburants.gouv.fr">prix-carburants.gouv.fr</option>
+      </select>
+      <label class="case"><input id="retouches" type="checkbox" /> Retouchés seulement</label>
+      <span id="lieuInfo" class="barre-info"></span>
+    </div>
+    <div class="split">
+      <div class="split-liste">
+        <div id="listeLieux" class="liste"></div>
+        <button id="plusLieux" class="btn-plus" hidden>Afficher plus de lieux</button>
+      </div>
+      <div id="editeurLieu" class="editeur">
+        <p class="editeur-vide">Choisissez un lieu dans la liste pour le modifier.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="/admin.js"></script>
+</body>
+</html>

@@ -16,7 +16,7 @@ import { putPhoto } from '../photos/storage.js';
 /** Projection minimale attendue par `fetchPhotosForLieu`. */
 export const PHOTO_FIELDS = { nom: 1, latitude: 1, longitude: 1, source: 1, photos: 1 };
 
-/** Filtre Mongo « lieu jamais tenté » — succès comme échec mémorisé. */
+/** Filtre Mongo « lieu jamais tenté » : succès comme échec mémorisé. */
 export const NEEDS_PHOTOS = {
   photoStreet: { $exists: false },
   photoStreetMiss: { $exists: false },
@@ -59,7 +59,7 @@ export async function fetchPhotosForLieu(doc, opts = {}) {
   out.streetCount = out.hits.length;
 
   // Vue aérienne : TOUJOURS récupérée, en plus des vues niveau rue. Elle arrive
-  // en dernier (la vue au sol reste la photo principale) — sauf si c'est la
+  // en dernier (la vue au sol reste la photo principale), sauf si c'est la
   // seule, auquel cas elle devient la principale.
   if (!sansAerien) {
     try {

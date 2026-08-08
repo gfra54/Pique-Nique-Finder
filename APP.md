@@ -1,4 +1,4 @@
-# APP.md — Portage mobile (iOS / Android) de la carte des aires de pique-nique
+# APP.md : Portage mobile (iOS / Android) de la carte des aires de pique-nique
 
 Ce document est le cahier des charges pour recréer l'application web de ce dépôt
 (`index.php`) sous forme d'application mobile native iOS + Android, avec un
@@ -98,7 +98,7 @@ Le backend remplace les 3 points d'I/O actuels de l'app web :
 }
 ```
 
-### 3.3 Liste de référence des équipements (CONTRAT — à respecter à l'identique)
+### 3.3 Liste de référence des équipements (CONTRAT : à respecter à l'identique)
 
 Ordre et emojis identiques à la toolbar web (`$equipements_importants` de `index.php`) :
 
@@ -402,7 +402,7 @@ Bonnes pratiques mobiles (différences vs web) :
 
 Permissions natives (à déclarer dans `app.json` / `Info.plist` / `AndroidManifest`) :
 - **Localisation** (`expo-location`) : `NSLocationWhenInUseUsageDescription`,
-  `ACCESS_FINE_LOCATION` — pour le bouton 📍 et la géoloc.
+  `ACCESS_FINE_LOCATION`, pour le bouton 📍 et la géoloc.
 - **Internet** (Android, implicite).
 
 ---
@@ -480,17 +480,17 @@ eas update                     # OTA
 
 ## 12. Lots de livraison (roadmap)
 
-1. **Lot 1 — Carte + données** : `GET /api/lieux`, affichage markers + clustering,
+1. **Lot 1 : Carte + données** : `GET /api/lieux`, affichage markers + clustering,
    tuiles OSM, vue France, fiche au tap (titre, photo, équipements, liens externes).
-2. **Lot 2 — Recherche & filtres** : barre + autocomplete (local + Photon),
+2. **Lot 2 : Recherche & filtres** : barre + autocomplete (local + Photon),
    géolocalisation, toolbar équipements (AND), filtre note (modale).
-3. **Lot 3 — Notation** : lecture moyenne + vote (GET/POST notes).
-4. **Lot 4 — Itinéraire** : formulaire, OSRM multi-itinéraires, liste cliquable,
+3. **Lot 3 : Notation** : lecture moyenne + vote (GET/POST notes).
+4. **Lot 4 : Itinéraire** : formulaire, OSRM multi-itinéraires, liste cliquable,
    filtrage par distance à la ligne, bloc « étape », lien Google Maps.
-5. **Lot 5 — Filtre temporel** : heures départ/cible, marker temporel, filtrage au point.
-6. **Lot 6 — Deep links & persistance** : restauration état (carte, filtres,
+5. **Lot 5 : Filtre temporel** : heures départ/cible, marker temporel, filtrage au point.
+6. **Lot 6 : Deep links & persistance** : restauration état (carte, filtres,
    itinéraire, lieu ouvert), partage par lien.
-7. **Lot 7 (option)** — Offline/cache, sync incrémentale.
+7. **Lot 7 (option)** : Offline/cache, sync incrémentale.
 
 ---
 
@@ -504,7 +504,7 @@ eas update                     # OTA
 - **`alert()`** web → `Alert.alert()` natif.
 - **Override coords** : déplacé côté backend, l'app consomme des coords déjà corrigées.
 - **Clé OpenRouteService** : l'app web a une clé ORS embarquée (côté client,
-  considérée publique) ; le portage utilise **OSRM** comme le code actuel — pas
+  considérée publique) ; le portage utilise **OSRM** comme le code actuel, pas
   de clé requise. Ne pas réintroduire de secret côté app.
 - **Volume** : ~6045 lieux. Préférer le filtrage par `bbox` côté serveur ou un
   clustering performant pour éviter de tout rendre d'un coup.

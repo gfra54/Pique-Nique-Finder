@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Aires de pique-nique en France</title>
+  <title>Pique-Nique Finder : les aires de pique-nique en Europe</title>
 
   <!-- Icônes (générées par `node tools/build-favicon.js`). Chemins absolus :
        la page est aussi servie sous /i/<code>. Le SVG passe en premier, les
@@ -20,23 +20,15 @@
        distribuée en ESM seulement (plus de bundle UMD), ce qui imposerait de
        passer app.js en module. -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" />
+  <!-- Font Awesome : les pictogrammes des boutons d'action. Un jeu unique plutôt
+       qu'un mélange d'emojis (dont le rendu change d'un système à l'autre) et de
+       SVG dessinés à la main. -->
+  <link rel="stylesheet" href="https://unpkg.com/@fortawesome/fontawesome-free@6.7.2/css/all.min.css" />
   <!-- Chemins absolus : la page est aussi servie sous /i/<code> (liens courts). -->
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div id="map"></div>
-
-  <!-- Témoin de chargement : allumé tant qu'une requête de lieux est en vol
-       (bbox, agrégats, couloir d'itinéraire). Flottant en bas à droite, sans
-       cadre — rien à cliquer, et il ne doit pas intercepter les gestes sur la
-       carte (`pointer-events: none`). -->
-  <div id="loadIndicator" role="status" aria-live="polite" hidden>
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
-         stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
-      <path d="M12 3a9 9 0 1 0 9 9" />
-    </svg>
-    <span class="sr-only">Chargement des lieux en cours…</span>
-  </div>
 
   <!-- Rail vertical (haut-gauche) : boutons collés, style barre de zoom -->
   <div id="toolbar" aria-label="Filtres">
@@ -56,13 +48,69 @@
         <button id="noteApply" class="primary-btn small">Appliquer</button>
       </div>
     </div>
+
+    <!-- Témoin de chargement : allumé tant qu'une requête de lieux est en vol
+         (bbox, agrégats, couloir d'itinéraire). Enfant du rail mais posé HORS
+         de sa card (`position:absolute`, sous le dernier bouton) : il se lit
+         comme l'icône suivante de la barre, sans cadre ni fond puisqu'il n'est
+         pas un bouton. Étant hors flux, il ne change rien à la hauteur du rail,
+         et il suit celle-ci quel que soit le nombre de filtres. Rien à cliquer :
+         `pointer-events: none` laisse passer les gestes vers la carte. -->
+    <div id="loadIndicator" role="status" aria-live="polite" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
+           stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3a9 9 0 1 0 9 9" />
+      </svg>
+      <span class="sr-only">Chargement des lieux en cours…</span>
+    </div>
+  </div>
+
+  <!-- Modale générique : un seul habillage (voile + card + titre + fermeture),
+       dont le corps est rempli par app.js. Trois usages, connexion, mon compte,
+       mes itinéraires : qui n'ont en commun que leur cadre. -->
+  <div id="modalBack" class="modal-back" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitre">
+      <div class="modal-head">
+        <div id="modalTitre" class="modal-titre"></div>
+        <button id="modalClose" class="modal-close" title="Fermer" aria-label="Fermer">×</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
   </div>
 
   <!-- Colonne droite : card de marque (logo + tagline) au-dessus de la recherche -->
   <div id="rightStack">
     <div id="brandCard">
-      <img class="brand-logo-img" src="/logo.svg" alt="Pique-Nique Finder" />
-      <div class="brand-tagline">Trouvez le spot parfait pour votre pique-nique</div>
+      <img class="brand-logo-img" src="/logo.svg" alt="" />
+      <!-- Le nom EN TOUTES LETTRES, et pas seulement dans le logo : une image
+           ne porte de nom pour personne, ni pour un moteur de recherche, ni pour
+           l'examen automatique d'un fournisseur d'identité, ni pour qui arrive
+           par un lien partagé. -->
+      <div class="brand-texte">
+        <a class="brand-nom" href="/accueil" title="Pique-Nique Finder">Pique-Nique Finder</a>
+        <div class="brand-tagline">Trouvez le spot parfait pour votre pique-nique</div>
+      </div>
+
+      <!-- Compte : déconnecté il ouvre la modale de connexion, connecté il
+           déroule un menu, même mécanique que le popover de filtre par note,
+           dont il reprend la classe. -->
+      <button id="btnAccount" class="account-btn" title="Se connecter" aria-label="Compte">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+      </button>
+      <div id="accountPop" class="popover account-pop" hidden>
+        <div class="pop-head" id="accountWho"></div>
+        <button id="menuCompte" class="mini-btn">👤 Mon compte</button>
+        <button id="menuItineraires" class="mini-btn">🧭 Mes itinéraires</button>
+        <!-- Réservé aux comptes qui portent le rôle : affiché par app.js d'après
+             `/api/auth/me`. Cacher l'entrée n'interdit rien, c'est l'API qui
+             refuse ; ce n'est qu'un menu qui ne propose pas une porte fermée. -->
+        <a id="menuAdmin" class="mini-btn" href="/admin" hidden>🛠️ Administration</a>
+        <button id="menuLogout" class="mini-btn">↩︎ Se déconnecter</button>
+      </div>
     </div>
 
     <!-- Panneau de recherche unifié à deux modes exclusifs (§6.1) -->
@@ -169,31 +217,8 @@
 
       <ul id="routeList" class="route-list"></ul>
 
-      <!-- Actions du trajet : boutons accolés (Google Maps + partage) -->
-      <div id="itinActions" class="btn-addons" hidden>
-        <a id="mapsLink" class="addon-btn" target="_blank" rel="noopener"
-           title="Ouvrir cet itinéraire dans Google Maps">
-          <img src="https://maps.google.com/favicon.ico" alt="Google Maps" width="16" height="16" />
-        </a>
-        <button id="btnPrint" class="addon-btn" title="Imprimer la feuille de route (PDF)">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="6 9 6 2 18 2 18 9"></polyline>
-            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-            <rect x="6" y="14" width="12" height="8"></rect>
-          </svg>
-        </button>
-        <button id="btnShare" class="addon-btn" title="Copier un lien court vers cet itinéraire">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="18" cy="5" r="3"></circle>
-            <circle cx="6" cy="12" r="3"></circle>
-            <circle cx="18" cy="19" r="3"></circle>
-            <line x1="8.6" y1="10.5" x2="15.4" y2="6.5"></line>
-            <line x1="8.6" y1="13.5" x2="15.4" y2="17.5"></line>
-          </svg>
-        </button>
-      </div>
+      <!-- Les actions du trajet (Google Maps, PDF, partage) sont dans la
+           .panel-foot, à côté d'« enregistrer » : seul leur résultat reste ici. -->
       <div id="shareResult" class="share-result" hidden>
         <input id="shareUrl" type="text" readonly />
         <!-- Deux liens pour le même trajet : le code seul est en lecture, le
@@ -206,16 +231,36 @@
       </div>
     </div>
 
-    <!-- Repli à la demande : même effet qu'un geste sur la carte, sans avoir à
-         toucher la carte. Commun aux deux modes, donc hors des panel-body. -->
+    <!-- Barre d'actions du panneau, commune aux deux modes (donc hors des
+         panel-body) et VISIBLE MÊME RÉDUITE : les actions du trajet à gauche,
+         replier / rouvrir à droite. Hors du bouton #panelMini, sinon un clic
+         dessus rouvrirait le panneau au lieu d'agir. -->
     <div class="panel-foot">
+      <!-- L'itinéraire est déjà sauvegardé à chaque modification : ce bouton ne
+           fait que le rendre visible (et immédiat), parce qu'un enregistrement
+           silencieux ne rassure personne. -->
+      <button id="btnSaveItin" class="icon-btn" title="Enregistrer cet itinéraire"
+              aria-label="Enregistrer cet itinéraire" hidden><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i></button>
+      <!-- Actions du trajet : mêmes carrés que « enregistrer », à côté de lui.
+           Elles suivent la même règle d'affichage (départ + arrivée). -->
+      <div id="itinActions" class="foot-actions" hidden>
+        <!-- Recadrer : après avoir suivi le tracé à la loupe, on veut revoir le
+             voyage entier. Le picto « quatre coins » dit « faire tenir dans la
+             vue », là où une loupe dirait « zoomer », qui est l'inverse. -->
+        <button id="btnFitRoute" class="icon-btn" title="Voir tout l'itinéraire"
+                aria-label="Recadrer la carte sur tout l'itinéraire"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
+        <a id="mapsLink" class="icon-btn" target="_blank" rel="noopener"
+           title="Ouvrir cet itinéraire dans Google Maps" aria-label="Ouvrir cet itinéraire dans Google Maps">
+          <img src="https://maps.google.com/favicon.ico" alt="" width="16" height="16" />
+        </a>
+        <button id="btnPrint" class="icon-btn" title="Imprimer la feuille de route (PDF)"
+                aria-label="Imprimer la feuille de route (PDF)"><i class="fa-solid fa-print" aria-hidden="true"></i></button>
+        <button id="btnShare" class="icon-btn" title="Copier un lien court vers cet itinéraire"
+                aria-label="Copier un lien court vers cet itinéraire"><i class="fa-solid fa-share-nodes" aria-hidden="true"></i></button>
+      </div>
+      <span id="saveFlash" class="save-flash" hidden></span>
       <button id="btnCollapsePanel" class="icon-btn" title="Réduire ce panneau pour dégager la carte"
-              aria-label="Réduire ce panneau">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="18 15 12 9 6 15"></polyline>
-        </svg>
-      </button>
+              aria-label="Réduire ce panneau"><i class="fa-solid fa-chevron-up" aria-hidden="true"></i></button>
     </div>
     </div>
   </div>

@@ -34,7 +34,8 @@ const ALIAS = {
   table: 'table-de-pique-nique',
   bbq: 'barbecue',
   firepit: 'foyer',
-  shelter: 'abri',
+  cafe: 'cafe', café: 'cafe', bakery: 'boulangerie', pastry: 'patisserie',
+  'fast_food': 'fast-food',
   bench: 'banc',
   eau: 'point-eau',
   water: 'point-eau',
@@ -56,7 +57,7 @@ function selectedKinds() {
   for (const a of args) {
     const k = ALIAS[a];
     if (!k) {
-      console.error(`❌ thématique inconnue: « ${a} » — voir « npm run import -- --liste »`);
+      console.error(`❌ thématique inconnue: « ${a} », voir « npm run import -- --liste »`);
       process.exit(1);
     }
     if (!kinds.includes(k)) kinds.push(k);
@@ -73,7 +74,7 @@ async function main() {
 
   await connect();
   console.log(
-    `🌳 Import OSM — thématiques: ${kinds.map((k) => KINDS[k].label).join(', ')} ` +
+    `🌳 Import OSM : thématiques: ${kinds.map((k) => KINDS[k].label).join(', ')} ` +
       `· ${cells.length} cellules à interroger`,
   );
 
@@ -97,7 +98,7 @@ async function main() {
     }
 
     // Index de toponymes limité à la cellule : c'est lui qui nomme les objets
-    // OSM anonymes (99 % des tables). Chargé par cellule plutôt que par pays —
+    // OSM anonymes (99 % des tables). Chargé par cellule plutôt que par pays,
     // la lecture Mongo est négligeable devant le throttle Overpass de 1,5 s.
     const index = await chargerIndex({ bbox: [bbox[1], bbox[0], bbox[3], bbox[2]] });
 
@@ -119,6 +120,7 @@ async function main() {
         ...normalizeLieu(mapped.raw),
         source: 'openstreetmap',
         kind: mapped.kind,
+        horaires: mapped.horaires,   // syntaxe OSM brute, cf. elementToRaw
       };
       await lieuxCol().updateOne(
         { _id: mapped._id },
@@ -136,7 +138,7 @@ async function main() {
   const secs = Math.round((Date.now() - started) / 1000);
   const detail = kinds.map((k) => `${KINDS[k].label}: ${perKind[k]}`).join(' · ');
   console.log(
-    `✅ import terminé en ${secs}s — ${stats.upserted} pseudo-aires écrites ` +
+    `✅ import terminé en ${secs}s : ${stats.upserted} pseudo-aires écrites ` +
       `(${detail}), ${stats.skipped} doublons, ${stats.cellsFailed} cellules en échec`,
   );
   await close();

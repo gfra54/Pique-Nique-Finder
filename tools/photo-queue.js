@@ -45,7 +45,7 @@ async function main() {
   console.log(`📷 file « photos » : ${pending} lieu(x) en attente${o.dryRun ? ' · DRY-RUN' : ''}`);
   if (o.etat) return;
   if (!pending) {
-    console.log('   Rien à faire — ouvrez la fiche d\'un lieu sur la carte pour l\'alimenter.');
+    console.log('   Rien à faire : ouvrez la fiche d\'un lieu sur la carte pour l\'alimenter.');
     return;
   }
 
@@ -55,13 +55,13 @@ async function main() {
     tours++;
     console.log(`\n▶️  lot ${tours} (jusqu'à ${o.batch} lieux)`);
     const s = await drainPhotoQueue({ batch: o.batch, verbose: true, quiet: true, dryRun: o.dryRun });
-    if (!s) { console.warn('⏭️  un vidage est déjà en cours (cron du serveur) — on s\'arrête.'); break; }
+    if (!s) { console.warn('⏭️  un vidage est déjà en cours (cron du serveur) : on s\'arrête.'); break; }
     for (const k of Object.keys(total)) total[k] += s[k];
     if (!s.taken) break;
   } while (o.tout);
 
   console.log(
-    `\n✅ ${total.taken} id(s) traité(s) en ${tours} lot(s) — ${total.ok} photographié(s), ` +
+    `\n✅ ${total.taken} id(s) traité(s) en ${tours} lot(s) : ${total.ok} photographié(s), ` +
       `${total.vide} sans couverture, ${total.ignores} déjà fait(s) · ` +
       `${await queueSize()} encore en attente`,
   );

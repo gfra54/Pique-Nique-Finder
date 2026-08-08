@@ -27,7 +27,8 @@ const ALIAS = {
   jeux: 'aire-de-jeux', repos: 'aire-de-repos', service: 'aire-de-service',
   picnic: 'aire-de-pique-nique', 'pique-nique': 'aire-de-pique-nique',
   table: 'table-de-pique-nique', bbq: 'barbecue', firepit: 'foyer',
-  shelter: 'abri', bench: 'banc', eau: 'point-eau', water: 'point-eau',
+  café: 'cafe', bakery: 'boulangerie', pastry: 'patisserie', 'fast_food': 'fast-food',
+  bench: 'banc', eau: 'point-eau', water: 'point-eau',
   ...Object.fromEntries(Object.keys(KINDS).map((k) => [k, k])),
 };
 
@@ -36,7 +37,7 @@ function parseArgs(argv) {
   for (const arg of argv) {
     if (!arg.startsWith('--')) {
       const k = ALIAS[arg.toLowerCase()];
-      if (!k) { console.error(`❌ thématique inconnue : « ${arg} » — voir « npm run import -- --liste »`); process.exit(1); }
+      if (!k) { console.error(`❌ thématique inconnue : « ${arg} », voir « npm run import -- --liste »`); process.exit(1); }
       if (!o.kinds.includes(k)) o.kinds.push(k);
       continue;
     }
@@ -46,7 +47,7 @@ function parseArgs(argv) {
         const codes = String(v || '').toUpperCase().split(',').map((s) => s.trim()).filter(Boolean);
         const bad = codes.filter((x) => !EXTRAITS[x]);
         if (!codes.length || bad.length) {
-          console.error(`❌ --pays attend ${Object.keys(EXTRAITS).join(' | ')} (reçu : ${v || '—'})`);
+          console.error(`❌ --pays attend ${Object.keys(EXTRAITS).join(' | ')} (reçu : ${v || '-'})`);
           process.exit(1);
         }
         o.pays = codes; break;
@@ -70,7 +71,7 @@ async function importerPays(code, o, stats) {
   const pbf = await telecharger(code, { force: o.force, log });
   // L'index de toponymes vient du MÊME extrait, chargé avant d'écrire quoi que
   // ce soit : c'est lui qui donne un nom aux 99 % d'objets OSM qui n'en ont pas.
-  // Vide si `npm run toponymes` n'a pas encore tourné pour ce pays — l'import
+  // Vide si `npm run toponymes` n'a pas encore tourné pour ce pays : l'import
   // reste alors identique à ce qu'il était (libellé générique).
   const index = o.sansNoms ? null : await chargerIndex({ pays: code });
   if (index) log(`   ${index.taille} toponyme(s) en index`);
@@ -89,7 +90,10 @@ async function importerPays(code, o, stats) {
     lus++;
     const mapped = elementToRaw(element, kind, index);
     if (!mapped) { ignores++; continue; }   // coordonnées inexploitables
-    const doc = { ...normalizeLieu(mapped.raw), source: 'openstreetmap', kind: mapped.kind };
+    const doc = {
+      ...normalizeLieu(mapped.raw), source: 'openstreetmap', kind: mapped.kind,
+      horaires: mapped.horaires,   // syntaxe OSM brute, cf. elementToRaw
+    };
     lot.push({
       updateOne: {
         filter: { _id: mapped._id },
@@ -109,7 +113,7 @@ async function importerPays(code, o, stats) {
   const secs = Math.round((Date.now() - t0) / 1000);
   console.log(
     `   ✅ ${ecrits} objet(s) en ${secs}s` +
-    `${ignores ? ` (${ignores} sans coordonnées)` : ''} — ` +
+    `${ignores ? ` (${ignores} sans coordonnées)` : ''}, ` +
     Object.entries(perKind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join(' · '),
   );
   stats.ecrits += ecrits;
@@ -127,7 +131,7 @@ async function main() {
 
   await connect();
   console.log(
-    `📦 Import OSM par extraits — pays : ${o.pays.join(', ')} · ` +
+    `📦 Import OSM par extraits : pays : ${o.pays.join(', ')} · ` +
     `${o.kinds.length} thématique(s)${o.dryRun ? ' · DRY-RUN' : ''}` +
     `${o.garder ? ' · extraits conservés' : ''}`,
   );
@@ -139,7 +143,7 @@ async function main() {
       await importerPays(code, o, stats);
     } catch (err) {
       stats.echecs.push(`${code}: ${err.message}`);
-      console.error(`   ✗ ${code} — ${err.message}`);
+      console.error(`   ✗ ${code} : ${err.message}`);
     }
   }
 

@@ -10,7 +10,7 @@ const deg = (r) => (r * 180) / Math.PI;
 /**
  * Cap (0-360°, 0 = nord) du point 1 vers le point 2.
  * Le point 1 doit être la POSITION DE LA CAMÉRA renvoyée par le fournisseur,
- * jamais la coordonnée cible — sinon le cap vaut 0 et la vue est aléatoire.
+ * jamais la coordonnée cible : sinon le cap vaut 0 et la vue est aléatoire.
  */
 export function bearing(lat1, lng1, lat2, lng2) {
   const dLng = rad(lng2 - lng1);
@@ -40,7 +40,7 @@ export function angleDiff(a, b) {
  *
  * Trier par distance seule ne suffit pas : la photo la plus proche est souvent
  * une image PLATE prise par une caméra embarquée qui regarde la route, pas le
- * lieu — et une image plate ne peut pas être réorientée. D'où :
+ * lieu : et une image plate ne peut pas être réorientée. D'où :
  *  - les 360° sont privilégiées (recadrables vers n'importe quel cap) ;
  *  - une image plate n'est retenue que si son propre azimut vise déjà le lieu
  *    à `maxOffAxis` près, et elle est pénalisée proportionnellement à l'écart.
@@ -84,7 +84,7 @@ async function getSharp() {
  * Extrait d'une équirectangulaire la fenêtre orientée vers `heading`.
  *
  * `azimuth` situe l'image dans le monde ; l'oublier décale toutes les vues d'un
- * angle constant — invisible sur une image de test, flagrant sur les cent
+ * angle constant : invisible sur une image de test, flagrant sur les cent
  * suivantes. Reste à savoir À QUELLE COLONNE il se rapporte, ce qui dépend du
  * fournisseur :
  *  - `left` (Panoramax) : l'azimut est celui de la colonne de gauche. Vérifié

@@ -1,4 +1,4 @@
-// Index de toponymes — donner un nom aux objets OSM qui n'en ont pas.
+// Index de toponymes : donner un nom aux objets OSM qui n'en ont pas.
 //
 // Mesuré sur la base : 99,5 % des `leisure=picnic_table` et 89 % des
 // `leisure=playground` n'ont aucun tag `name`. Sans traitement, la carte affiche
@@ -11,7 +11,7 @@
 // d'usage l'interdit en masse, et à 1 req/s nommer 470 000 lieux prendrait cinq
 // jours) : l'index est local, extrait des mêmes fichiers OSM que les lieux.
 //
-// Le nom dérivé est marqué `nomSource:'toponyme'` — il s'affiche mais ne se
+// Le nom dérivé est marqué `nomSource:'toponyme'`, il s'affiche mais ne se
 // cherche pas (cf. inc/lieux/store.js et localSearch côté frontend), sinon
 // l'utilisateur chercherait un lieu qui n'existe sous ce nom nulle part.
 import { toponymesCol } from '../../db.js';
@@ -69,7 +69,7 @@ export function classeDe(tags = {}) {
 
 /**
  * Expressions `osmium tags-filter` couvrant toutes les classes. Les valeurs sont
- * regroupées par clé — une clé peut servir à deux classes (`landuse`), d'où la
+ * regroupées par clé : une clé peut servir à deux classes (`landuse`), d'où la
  * fusion plutôt qu'une expression par classe.
  * @returns {string[]}
  */
@@ -85,7 +85,7 @@ export function expressionsOsmium() {
 }
 
 /**
- * Requête Overpass QL pour une bbox — chemin ciblé (une zone, un test), pendant
+ * Requête Overpass QL pour une bbox : chemin ciblé (une zone, un test), pendant
  * de `inc/grabber/overpass.js` pour les lieux.
  * @param {[number,number,number,number]} bbox [s,w,n,e]
  */
@@ -144,7 +144,7 @@ export function toponymeDoc({ id, nom, classe, lat, lon, bbox, pays }) {
 
 const RAD = Math.PI / 180;
 
-/** Distance approchée en mètres (équirectangulaire) — assez fine à ces échelles. */
+/** Distance approchée en mètres (équirectangulaire) : assez fine à ces échelles. */
 function metres(aLat, aLon, bLat, bLon) {
   const dLat = (aLat - bLat) * 111320;
   const dLon = (aLon - bLon) * 111320 * Math.cos(((aLat + bLat) / 2) * RAD);
@@ -155,7 +155,7 @@ const dansBbox = (b, lat, lon) => b && lon >= b[0] && lon <= b[2] && lat >= b[1]
 const aireBbox = (b) => (b[2] - b[0]) * (b[3] - b[1]);
 
 /**
- * Grille de hachage par classe — une maille par classe, calée sur son rayon, de
+ * Grille de hachage par classe : une maille par classe, calée sur son rayon, de
  * sorte qu'une recherche ne balaie jamais plus de quelques mailles quelle que
  * soit la densité (même principe que `refGrid` côté frontend et que le join
  * stations/aires).
@@ -219,7 +219,7 @@ export function creerIndex() {
 }
 
 /**
- * Charge l'index depuis MongoDB. `pays` et `bbox` restreignent la lecture — un
+ * Charge l'index depuis MongoDB. `pays` et `bbox` restreignent la lecture : un
  * index France entière tient en mémoire, pas l'Europe entière.
  * @param {{pays?:string|string[], bbox?:[number,number,number,number]}} [filtres] bbox = [w,s,e,n]
  */

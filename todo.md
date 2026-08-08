@@ -20,7 +20,7 @@
     appels au zoom/dézoom rapide.
     → `refreshView()` est le point d'entrée unique du boot et du `moveend` ;
       agrégats et bbox diffèrent leur requête de 300 ms (`syncClusters` /
-      `scheduleOsmForView`) — le `setView` animé ne publiant son zoom qu'à la
+      `scheduleOsmForView`) : le `setView` animé ne publiant son zoom qu'à la
       frame suivante, l'appel d'amorce et le `moveend` de l'animation se
       rattrapent en une seule requête. Ce qui passe quand même est annulé par
       `AbortController` (`aggAbort`, `osmAbort`) : le serveur cesse de calculer
@@ -29,3 +29,33 @@
 [x] par defaut le filtre table de picnic doit etre sélectionné
     → `EQ_DEFAUT = 'Table & banc'`, appliqué quand l'URL ne porte aucun `eq`
       (et pas de `?lieu=`, sinon le lieu partagé pourrait être masqué).
+
+
+
+[x] ajouter un bouton "compte" (icone) dans la card du logo, a droite. si je clic dessus, en n'etant pas connecté, une modale de connexion s'affiche. je peux me connecter avec google, ou un compte email local. si j'ai pas de compte, je peux en créer un (avec gmail ou compte local, dans ce cas on demande juste l'email et le mot de passe). Une fois connecté le bouton compte ouvre un petit menu similaire a celui qui s'ouvre quand on veut filtrer les lieux sur leur note, et dedans je veux voir "Mon compte" et "Mes itineraires". les deux s'ouvrent en mdoale. La page mes iti va lister les itineraires sur lequels j'ai interagi en mode edition
+    → `inc/auth/` (comptes, sessions, Google) + `routes/auth.js` + le menu et
+      les trois modales dans `public/app.js`. Aucune dépendance ajoutée : hachage
+      `scrypt` de node, sessions = jetons aléatoires en base (révocables, à la
+      différence d'un JWT), cookie httpOnly dont la base ne garde que le SHA-256.
+      L'ADRESSE identifie le compte : s'inscrire par mot de passe puis revenir
+      par Google retrouve le même compte, et l'inverse aussi.
+      « Mes itinéraires » = ceux dont `editeurs` contient mon id, c'est-à-dire
+      ceux que j'ai créés ou modifiés CONNECTÉ ; la liste rend le jeton
+      d'écriture, donc rouvrir un des siens redonne le droit de le modifier.
+      Google reste optionnel (`GOOGLE_CLIENT_ID` absent = bouton non proposé).
+
+[x] binder ctrl++ et ctrl+- au zoom + et zoom - de la caret (bypasse le zoom du navigateur)
+    → `keydown` global : Ctrl/⌘ + « + » / « = » / « − » / « _ » zooment la carte
+      d'un cran entier et annulent le zoom du navigateur. Neutralisé dans les
+      champs de saisie, où ces touches servent à écrire. Ctrl+molette n'est pas
+      concerné (geste système, non interceptable) : la carte y répond déjà.
+
+[x] si je clic sur un cluster, je dois le retrouver sur une vue ou tous les lieux du cluster sont dans la vue
+    → l'agrégat serveur renvoie désormais l'EMPRISE de sa cellule
+      (`$min`/`$max` dans le `$group` déjà en place, coût nul) et le clic s'y
+      recadre (`zoomerAgregat` → `fitBounds`). Avant : zoom fixe de +3 crans sur
+      le barycentre, au milieu de rien dès que la cellule contenait deux paquets
+      éloignés, d'où les vues vides. Clé de cache Redis versionnée (`v2`), sans
+      quoi les entrées déjà en place auraient répondu sans emprise.
+      
+[ ] qd je zoom, debounce les appels de clusters et lieux car peut etre que je vais zoomer vite

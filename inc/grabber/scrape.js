@@ -5,7 +5,7 @@ import { EQ_KEYS } from '../core/equipements.js';
 const URL_DETAIL = (id) => `https://www.pique-nique.info/AireDetail.php?lieu=${id}`;
 
 /**
- * Phase 2 — scrape la fiche détail d'une aire (port cheerio de
+ * Phase 2 : scrape la fiche détail d'une aire (port cheerio de
  * `scrape_aire_detail()` du PHP). Parse via des labels texte précis.
  * Renvoie `null` si le fetch échoue (fiche ignorée, aucune écriture partielle).
  *
@@ -25,7 +25,7 @@ export async function scrapeAireDetail(id) {
   };
 
   // UNE SEULE photo par fiche : celle de l'aire. Le bas de page (« Aires à
-  // proximité ») affiche les vignettes d'AUTRES aires — elles sont enveloppées
+  // proximité ») affiche les vignettes d'AUTRES aires, elles sont enveloppées
   // dans un <a> vers leur propre fiche, contrairement à la photo principale
   // (hors lien, width=300). C'est ce critère structurel qui les sépare ; l'alt
   // ne diffère que par une majuscule (« Photo » / « photo »), trop fragile.

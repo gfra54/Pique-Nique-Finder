@@ -4,7 +4,7 @@
 // Le chargement par bbox s'arrête à `OSM_MIN_ZOOM` parce qu'une emprise
 // continentale renverrait le million de documents de la base. Résultat : hors de
 // la zone pique-nique.info (France et Belgique), la carte était vide dès qu'on
-// dézoomait — le Luxembourg, l'Espagne ou la Pologne n'existaient qu'à partir du
+// dézoomait : le Luxembourg, l'Espagne ou la Pologne n'existaient qu'à partir du
 // zoom 11. On renvoie donc des COMPTES par cellule, que le front dessine comme
 // des agrégats cliquables.
 //
@@ -30,8 +30,8 @@ const MAX_CELLULES = 8000;
 // En deçà de ce zoom, on ignore la bbox demandée et on calcule la grille du
 // MONDE ENTIER, une fois par niveau de zoom.
 //
-// Le coût d'une agrégation ne dépend pas de l'emprise — 1,4 s dans tous les cas,
-// c'est le balayage du million de documents qui domine — alors que le résultat,
+// Le coût d'une agrégation ne dépend pas de l'emprise : 1,4 s dans tous les cas,
+// c'est le balayage du million de documents qui domine, alors que le résultat,
 // lui, reste minuscule aux vues larges : 70 cellules au zoom 4, 2 169 au zoom 7,
 // soit 83 Ko. Découper par vue ferait donc payer 2,8 s à chaque déplacement pour
 // recalculer la même chose. Au-delà du seuil, l'emprise est assez serrée pour
@@ -42,7 +42,7 @@ const ZOOM_MONDE = 7;
  * Aligne une bbox sur la grille, vers l'extérieur, et rend AUSSI les indices de
  * cellule entiers. Ce sont eux qui composent la clé de cache : reconstruire des
  * degrés depuis les indices donne -26.000000000000004 ici et -26 là, deux clés
- * différentes pour la même vue — le cache était manqué au moindre déplacement.
+ * différentes pour la même vue : le cache était manqué au moindre déplacement.
  */
 function aligner([w, s, e, n], cell) {
   const i0 = Math.floor(w / cell), j0 = Math.floor(s / cell);
@@ -55,7 +55,7 @@ function aligner([w, s, e, n], cell) {
 // Sans ça, un visiteur qui zoome vite, ou plusieurs visiteurs arrivant ensemble
 // sur une vue large, lancent chacun le même balayage d'un million de documents.
 // Node reste disponible (tout est asynchrone) mais Mongo sature, et TOUT devient
-// lent — y compris les requêtes qui n'ont rien à voir. On mutualise donc :
+// lent : y compris les requêtes qui n'ont rien à voir. On mutualise donc :
 // la deuxième demande attend le résultat de la première.
 const enVol = new Map();
 
@@ -76,7 +76,10 @@ export async function clusters(f) {
   const note = Number.isFinite(f.noteMin) || Number.isFinite(f.noteMax)
     ? `${f.noteMin ?? ''}-${f.noteMax ?? ''}` : '';
   const portee = monde ? 'monde' : indices.join(',');
-  const cle = `picnic:clusters:z${f.zoom}:${portee}:${source.join('+')}:${eq.join('+')}:${note}`;
+  // `v2` : la forme du payload a changé (ajout de `bbox` par cellule). Sans ce
+  // marqueur, les entrées déjà en cache répondraient sans emprise pendant toute
+  // leur durée de vie, et le clic retomberait dans l'ancien comportement.
+  const cle = `picnic:clusters:v2:z${f.zoom}:${portee}:${source.join('+')}:${eq.join('+')}:${note}`;
 
   const redis = await getRedis();
   if (redis) {
@@ -104,7 +107,7 @@ async function calculer(cle, cell, monde, [w, s, e, n], source, eq, note, f) {
   }
   if (source.length) match.source = source.length === 1 ? source[0] : { $in: source };
   if (eq.length) match.equipementsActifs = { $all: eq };
-  // Un lieu sans note ne satisfait aucune plage — même règle que `passesFilters`
+  // Un lieu sans note ne satisfait aucune plage : même règle que `passesFilters`
   // côté carte, qui écarte `note_avg == null`.
   if (note) {
     match.noteAvg = {};
@@ -125,6 +128,17 @@ async function calculer(cle, cell, monde, [w, s, e, n], source, eq, note, f) {
         // lieux réels, pas au milieu d'une case vide.
         lat: { $avg: '$latitude' },
         lon: { $avg: '$longitude' },
+        // EMPRISE des lieux de la cellule. Le clic sur un agrégat s'y recadre :
+        // sans elle, le front zoomait de +3 crans sur le barycentre, ce qui
+        // tombait à côté dès que la cellule contenait deux paquets éloignés :
+        // le barycentre est alors au milieu de rien, et la vue huit fois plus
+        // serrée n'attrapait ni l'un ni l'autre. On arrive sur une vue vide
+        // alors que l'agrégat annonçait des milliers de lieux.
+        // Quatre accumulateurs sur un $group déjà en place : coût nul.
+        minLat: { $min: '$latitude' },
+        maxLat: { $max: '$latitude' },
+        minLon: { $min: '$longitude' },
+        maxLon: { $max: '$longitude' },
       },
     },
     { $sort: { n: -1 } },
@@ -133,7 +147,12 @@ async function calculer(cle, cell, monde, [w, s, e, n], source, eq, note, f) {
 
   const out = {
     cellule: cell,
-    clusters: rows.map((r) => ({ lat: +r.lat.toFixed(5), lon: +r.lon.toFixed(5), n: r.n })),
+    clusters: rows.map((r) => ({
+      lat: +r.lat.toFixed(5),
+      lon: +r.lon.toFixed(5),
+      n: r.n,
+      bbox: [+r.minLon.toFixed(5), +r.minLat.toFixed(5), +r.maxLon.toFixed(5), +r.maxLat.toFixed(5)],
+    })),
   };
 
   if (redis) await redis.set(cle, JSON.stringify(out), { EX: CACHE_TTL_S }).catch(() => {});

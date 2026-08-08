@@ -1,4 +1,4 @@
-// Lot 1.3 de EXTENSION-INTERNATIONALE.md — dimensionnement avant codage.
+// Lot 1.3 de EXTENSION-INTERNATIONALE.md : dimensionnement avant codage.
 //
 // Sort, par pays et par thème : le nombre d'objets OSM et le taux de nommage
 // (part des objets portant un tag `name`). Ces deux chiffres conditionnent les
@@ -6,7 +6,7 @@
 //
 // Source : instances régionales de taginfo (taginfo.geofabrik.de/<region>/), qui
 // répondent en quelques millisecondes là où un `out count` Overpass expire sur
-// les gros tags — le comptage des bancs français dépasse même son délai maximal.
+// les gros tags : le comptage des bancs français dépasse même son délai maximal.
 // Autre avantage décisif : ces instances sont découpées par PAYS, alors que nos
 // requêtes Overpass utilisent une bbox brute qui déborde largement chez les
 // voisins.
@@ -84,7 +84,7 @@ async function main() {
 
   const codes = Object.keys(PAYS);
   const pad = (s, n) => String(s).padStart(n);
-  console.log('\nVOLUMES — nombre d\'objets OSM par pays\n');
+  console.log('\nVOLUMES : nombre d\'objets OSM par pays\n');
   console.log('thème'.padEnd(22) + codes.map((c) => pad(c, 9)).join('') + pad('TOTAL', 10));
   console.log('-'.repeat(22 + codes.length * 9 + 10));
   const parKind = {};
@@ -94,20 +94,20 @@ async function main() {
     const row = parKind[t.kind] || {};
     const somme = codes.reduce((s, c) => s + (row[c]?.n || 0), 0);
     totalGeneral += somme;
-    console.log(t.kind.padEnd(22) + codes.map((c) => pad(row[c]?.n ?? '—', 9)).join('') + pad(somme, 10));
+    console.log(t.kind.padEnd(22) + codes.map((c) => pad(row[c]?.n ?? '-', 9)).join('') + pad(somme, 10));
   }
   console.log('-'.repeat(22 + codes.length * 9 + 10));
   console.log('TOTAL'.padEnd(22) + codes.map((c) =>
     pad(resultats.filter((r) => r.pays === c).reduce((s, r) => s + (r.n || 0), 0), 9)).join('') + pad(totalGeneral, 10));
 
-  console.log('\n\nTAUX DE NOMMAGE — part des objets portant un tag `name`\n');
+  console.log('\n\nTAUX DE NOMMAGE : part des objets portant un tag `name`\n');
   console.log('thème'.padEnd(22) + codes.map((c) => pad(c, 9)).join(''));
   console.log('-'.repeat(22 + codes.length * 9));
   for (const t of themes) {
     const row = parKind[t.kind] || {};
     console.log(t.kind.padEnd(22) + codes.map((c) => {
       const r = row[c];
-      if (!r || !r.n) return pad('—', 9);
+      if (!r || !r.n) return pad('-', 9);
       return pad(`${Math.round((r.nom / r.n) * 100)}%`, 9);
     }).join(''));
   }

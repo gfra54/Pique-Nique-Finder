@@ -59,7 +59,7 @@ export function normalizeLieu(raw, override = null) {
   // Provenance du NOM, distincte de celle du lieu : 'officiel' (source qui nomme
   // ses fiches : pique-nique.info, IGN, prix-carburants), 'osm' (tag `name`),
   // 'toponyme' (nom fabriqué à partir du toponyme voisin, cf. inc/geo/toponymes.js),
-  // 'absent'. Un nom fabriqué s'affiche mais ne s'indexe pas dans la recherche —
+  // 'absent'. Un nom fabriqué s'affiche mais ne s'indexe pas dans la recherche :
   // sinon l'utilisateur cherche un lieu qui n'existe sous ce nom nulle part.
   const nom = (raw.nom || '').trim();
   const nomSource = raw.nomSource || (nom ? 'officiel' : 'absent');
@@ -82,7 +82,7 @@ export function normalizeLieu(raw, override = null) {
     // flux : les grilles d'import débordent largement chez les voisins, et un
     // pays déduit de la cellule dépendrait de l'ordre des exécutions. Quand les
     // coordonnées sont inexploitables, on retombe sur ce que l'appelant sait
-    // (la zone de la phase 1 du grabber) — c'est tout ce qui reste.
+    // (la zone de la phase 1 du grabber) : c'est tout ce qui reste.
     pays: (valid ? paysDe(latitude, longitude) : null) ?? raw.pays ?? null,
     scrapedAt: raw.scrapedAt ? new Date(raw.scrapedAt) : now,
     updatedAt: now,

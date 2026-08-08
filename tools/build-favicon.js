@@ -44,7 +44,7 @@ function svgFavicon({ rayon = 12, echelle = 1 } = {}) {
 </svg>`;
 }
 
-/** Conteneur ICO (en-tête + entrées) enrobant des PNG — supporté depuis Vista. */
+/** Conteneur ICO (en-tête + entrées) enrobant des PNG : supporté depuis Vista. */
 function buildIco(images) {
   const tete = Buffer.alloc(6);
   tete.writeUInt16LE(0, 0);

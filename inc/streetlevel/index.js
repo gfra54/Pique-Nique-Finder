@@ -25,7 +25,7 @@ export function resolveChain(names = DEFAULT_CHAIN) {
 
 /**
  * Interroge UN fournisseur et renvoie l'image orientée vers le lieu, ou null.
- * Un `find` en erreur ne remonte jamais : il fait simplement passer au suivant —
+ * Un `find` en erreur ne remonte jamais : il fait simplement passer au suivant,
  * c'est tout l'intérêt du montage en chaîne.
  */
 async function tryProvider(provider, lat, lng, opts) {

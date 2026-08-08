@@ -2,7 +2,7 @@
 //
 // Pourquoi un proxy plutôt que l'URL S3 en base :
 //  - les URL stockées dans `lieux` redeviennent stables et indépendantes de
-//    l'hébergeur — changer de bucket, de région ou revenir au disque local ne
+//    l'hébergeur : changer de bucket, de région ou revenir au disque local ne
 //    demande plus de réécrire 42 000 documents ;
 //  - le bucket peut rester privé, son nom et son endpoint n'apparaissent nulle
 //    part côté navigateur ;
@@ -15,7 +15,7 @@ import { config } from '../core/config.js';
 import { s3Enabled, s3Client, keyFromFile } from './storage.js';
 
 // Un an. Le nom de fichier est stable (`<id>-<fournisseur>.jpg`) et son contenu
-// ne change qu'à un re-téléchargement explicite — auquel cas il faut purger le
+// ne change qu'à un re-téléchargement explicite : auquel cas il faut purger le
 // cache CDN, c'est le prix de `immutable`.
 const MAX_AGE = 31536000;
 const CACHE = `public, max-age=${MAX_AGE}, immutable`;
@@ -26,7 +26,7 @@ const FILE_RE = /^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/;
 const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 /**
- * Middleware Express monté sur `/photos/street/:file`, AVANT `express.static` —
+ * Middleware Express monté sur `/photos/street/:file`, AVANT `express.static`,
  * sinon les fichiers encore présents en local masqueraient le bucket.
  * Sans S3 configuré, ou si l'objet n'existe pas, on passe la main (`next()`) et
  * le service statique répond comme avant : les deux modes cohabitent.

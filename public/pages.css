@@ -1,0 +1,153 @@
+/* Layout des pages de texte (confidentialité, conditions d'utilisation).
+ *
+ * Volontairement SÉPARÉE de styles.css : celui-ci habille une carte plein
+ * écran, avec des cards flottantes en position absolue et un `body` sans flux.
+ * Une page qui se lit de haut en bas n'a rien à en tirer, et la faire cohabiter
+ * reviendrait à défaire, règle après règle, tout ce que la carte y pose.
+ * Le seul emprunt est la palette : c'est le même site.
+ */
+:root {
+  --vert: #16a34a;
+  --vert-fonce: #15803d;
+  --encre: #1f2937;
+  --gris: #6b7280;
+  --trait: #e5e7eb;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--encre);
+  background: #f8faf8;
+}
+
+/* En-tête : le logo ramène à la carte, une page légale ne doit jamais être un
+   cul-de-sac pour quelqu'un qui cherchait juste à pique-niquer. */
+.page-entete {
+  background: #fff;
+  border-bottom: 1px solid var(--trait);
+}
+.page-entete-in {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.page-logo { height: 34px; width: auto; display: block; }
+/* Nom du service en toutes lettres à côté du logo : un logo est une image, et
+   ni un moteur ni l'examen automatique d'un fournisseur d'identité n'y lit un
+   nom. */
+.page-marque { font-size: 15px; font-weight: 700; letter-spacing: -.2px; }
+
+.page-retour {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vert);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.page-retour:hover { text-decoration: underline; }
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+
+h1 {
+  font-size: 27px;
+  line-height: 1.25;
+  margin: 0 0 6px;
+}
+.page-maj { font-size: 13px; color: var(--gris); margin: 0 0 28px; }
+
+h2 {
+  font-size: 19px;
+  margin: 34px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--trait);
+}
+h3 { font-size: 15.5px; margin: 22px 0 6px; }
+p, li { margin: 0 0 12px; }
+ul { padding-left: 22px; }
+li { margin-bottom: 7px; }
+a { color: var(--vert); }
+a:hover { color: var(--vert-fonce); }
+strong { font-weight: 650; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13.5px;
+  background: #eef2f0;
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+/* Encadré : ce qu'il faut retenir sans lire la section entière. */
+.encadre {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-left: 4px solid var(--vert);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 0 0 24px;
+}
+.encadre p:last-child, .encadre ul:last-child { margin-bottom: 0; }
+
+/* Tableau des données / des services tiers. Il déborde sur mobile : c'est LUI
+   qui défile, jamais la page, un scroll horizontal du body est une plaie. */
+.tableau-enveloppe { overflow-x: auto; margin: 0 0 20px; }
+table {
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+th, td {
+  text-align: left;
+  vertical-align: top;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--trait);
+}
+th { background: #f3f4f6; font-weight: 650; }
+
+/* Mention à compléter par l'éditeur : visible, pour qu'un oubli saute aux yeux
+   plutôt que de se glisser en ligne dans un paragraphe. */
+.a-completer {
+  background: #fef3c7;
+  border-bottom: 2px dotted #b45309;
+  color: #92400e;
+  font-weight: 650;
+  padding: 0 3px;
+}
+
+/* Entrée du pied correspondant à la page affichée : présente pour que le pied
+   soit le même partout, mais sans lien, cliquer vers là où l'on est déjà ne
+   mène nulle part. */
+.pied-courant { color: var(--encre); font-weight: 650; }
+
+.page-pied {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px;
+  border-top: 1px solid var(--trait);
+  font-size: 13px;
+  color: var(--gris);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+@media (max-width: 640px) {
+  body { font-size: 15.5px; }
+  h1 { font-size: 23px; }
+  h2 { font-size: 17.5px; }
+  main { padding: 22px 16px 48px; }
+  .page-entete-in { padding: 12px 16px; }
+}

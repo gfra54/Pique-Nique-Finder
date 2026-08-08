@@ -61,7 +61,7 @@ export async function find(lat, lng, { radius = 80, maxOffAxis = 70, timeoutMs =
     date: p.datetime || null,
     isPano: best.isPano,
     license: p.license || 'CC-BY-SA-4.0',
-    attribution: `${p['geovisio:producer'] || 'Panoramax'} — Panoramax (${p.license || 'CC-BY-SA'})`,
+    attribution: `${p['geovisio:producer'] || 'Panoramax'}, Panoramax (${p.license || 'CC-BY-SA'})`,
     storable: true,   // licence ouverte : image stockable/republiable
     // Une 360° perd ~3/4 de sa largeur au recadrage : on part du `hd` pour que
     // la vue finale reste nette. Les images plates sont servies en `sd`.

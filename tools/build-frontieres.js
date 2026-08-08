@@ -7,7 +7,7 @@
 // réseau y est exclu.
 //
 // Le fichier va dans `inc/geo/` et non dans `data/` : `data/` est gitignoré, or
-// le code en dépend à l'exécution — un clone frais doit fonctionner.
+// le code en dépend à l'exécution, un clone frais doit fonctionner.
 //
 // Usage :
 //   node tools/build-frontieres.js                 # tolérance par défaut
@@ -24,7 +24,7 @@ const SOURCE = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/m
 // pas à trancher un litige frontalier. Seuls les lieux situés à moins de 200 m
 // d'une frontière peuvent être mal attribués.
 const TOLERANCE = 0.002;
-// 4 décimales ≈ 11 m — au-delà on stockerait du bruit.
+// 4 décimales ≈ 11 m : au-delà on stockerait du bruit.
 const DECIMALES = 4;
 
 /** Douglas-Peucker sur un anneau [[lon,lat], …]. */
@@ -134,7 +134,7 @@ async function main() {
   const taille = (await fs.stat(SORTIE)).size;
 
   console.log(
-    `✅ ${Object.keys(pays).length} pays écrits dans inc/geo/frontieres.json — ` +
+    `✅ ${Object.keys(pays).length} pays écrits dans inc/geo/frontieres.json : ` +
     `${(taille / 1e6).toFixed(2)} Mo`,
   );
   console.log(

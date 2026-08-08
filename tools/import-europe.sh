@@ -3,7 +3,7 @@
 #
 # Deux passes osmium sur le MÊME extrait, donc un seul téléchargement : d'abord
 # `toponymes --garder` (qui conserve le .pbf), puis `import-pbf` (qui le trouve
-# en cache et l'efface en sortant). L'ordre compte — sans l'index de toponymes,
+# en cache et l'efface en sortant). L'ordre compte : sans l'index de toponymes,
 # 99 % des tables et 89 % des aires de jeux resteraient sans nom.
 #
 # Séquentiel par nécessité : les 40 extraits pèsent ~30 Go pour ~9 Go libres.
@@ -26,7 +26,7 @@ for p in $PAYS; do
   echo ""
   echo "══════════ [$i/$total] $p ══════════"
   if ! npm run toponymes -- --pays="$p" --garder; then
-    echo "   ⚠️  toponymes $p en échec — import quand même (noms génériques)"
+    echo "   ⚠️  toponymes $p en échec, import quand même (noms génériques)"
     echoue="$echoue toponymes:$p"
   fi
   if ! npm run import-pbf -- --pays="$p"; then

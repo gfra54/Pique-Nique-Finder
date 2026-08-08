@@ -7,14 +7,14 @@
 // et ~2 h dont l'essentiel passé à encaisser des 429/504 ; ici, filtrer les
 // 56,8 M de nœuds suisses prend 30 secondes.
 //
-// Le résultat doit être RIGOUREUSEMENT identique à celui d'Overpass — mêmes
-// `_id`, mêmes équipements, mêmes coordonnées — sinon un pays importé par un
+// Le résultat doit être RIGOUREUSEMENT identique à celui d'Overpass : mêmes
+// `_id`, mêmes équipements, mêmes coordonnées, sinon un pays importé par un
 // chemin puis rafraîchi par l'autre verrait ses épingles bouger. D'où la
 // réutilisation de `elementToRaw` telle quelle, et le centre de BBOX plutôt que
 // le centroïde de surface : c'est ce que calcule `out center` d'Overpass.
 //
 // Dépendance système : `osmium-tool` (apt install osmium-tool). Pas de module
-// npm — aucun lecteur PBF JS ne tient la charge d'un extrait national.
+// npm, aucun lecteur PBF JS ne tient la charge d'un extrait national.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -27,7 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CACHE_DIR = path.join(__dirname, '..', '..', '.tmp', 'osm');
 
 /**
- * Extraits Geofabrik par code pays ISO — l'Europe géographique.
+ * Extraits Geofabrik par code pays ISO : l'Europe géographique.
  *
  * Le poids total (~30 Go) n'est PAS une contrainte : l'import est séquentiel et
  * efface chaque extrait après traitement, donc seul le plus gros compte sur le
@@ -37,7 +37,7 @@ export const CACHE_DIR = path.join(__dirname, '..', '..', '.tmp', 'osm');
  * Quelques micro-États (Andorre, Monaco, Liechtenstein, Saint-Marin) n'ont pas
  * d'extrait propre : ils sont contenus dans celui de leur voisin, et le champ
  * `pays` les distingue de toute façon puisqu'il vient des coordonnées.
- * `ireland-and-northern-ireland` recouvre partiellement `great-britain` — sans
+ * `ireland-and-northern-ireland` recouvre partiellement `great-britain` : sans
  * conséquence, l'upsert par `_id` est idempotent.
  */
 export const EXTRAITS = {
@@ -140,9 +140,10 @@ export async function telecharger(code, { force = false, log = () => {} } = {}) 
  */
 export async function filtrerEtExporter(pbf, kinds, { log = () => {} } = {}) {
   // Regroupe les valeurs par clé : `nwr/leisure=playground,picnic_table,firepit`.
-  // L'exclusion `shelter_type != public_transport` n'est PAS exprimable ici —
-  // tags-filter sélectionne, il n'exclut pas. C'est `KINDS[].match` qui la fera
-  // à la relecture, ce qui garantit au passage la même règle que via Overpass.
+  // Seule la PREMIÈRE paire clé=valeur du filtre Overpass est reprise : une
+  // exclusion (`["x"!="y"]`) n'est de toute façon pas exprimable ici, tags-filter
+  // sélectionne, il n'exclut pas. C'est `KINDS[].match` qui tranche à la
+  // relecture, ce qui garantit au passage la même règle que via Overpass.
   const parCle = {};
   for (const k of kinds) {
     const m = KINDS[k].filter.match(/\["([^"]+)"="([^"]+)"\]/);
@@ -154,7 +155,7 @@ export async function filtrerEtExporter(pbf, kinds, { log = () => {} } = {}) {
 
 /**
  * Filtre un extrait sur des expressions `osmium tags-filter` arbitraires et
- * l'exporte en GeoJSON séquentiel. Sert aux lieux comme aux toponymes — c'est le
+ * l'exporte en GeoJSON séquentiel. Sert aux lieux comme aux toponymes : c'est le
  * même extrait qu'on traverse deux fois, une passe par jeu de tags.
  * @param {string} pbf
  * @param {string[]} expressions expressions tags-filter (`nwr/leisure=park,garden`)
@@ -181,7 +182,7 @@ export async function exporterGeojson(pbf, expressions, suffixe, { log = () => {
   return geo;
 }
 
-/** Centre de la bbox d'une géométrie GeoJSON — ce que calcule `out center`. */
+/** Centre de la bbox d'une géométrie GeoJSON : ce que calcule `out center`. */
 export function centreBbox(geometry) {
   let s = 90, w = 180, n = -90, e = -180;
   const parcourir = (a) => {
@@ -274,7 +275,7 @@ export async function fluxGeojson(pbf, expressions, suffixe, { log = () => {} } 
 }
 
 /**
- * Rend, pour chaque objet retenu, un élément au format Overpass — de sorte que
+ * Rend, pour chaque objet retenu, un élément au format Overpass : de sorte que
  * `elementToRaw` s'applique sans changement.
  * @param {string} fichier
  * @param {string[]} kinds thèmes demandés, dans l'ordre de priorité

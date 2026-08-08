@@ -27,14 +27,17 @@ const USER_AGENT =
 /**
  * Définition des thématiques importées.
  *  - `filter`  : fragment Overpass QL (sans le sélecteur d'aire, ajouté par bbox).
- *  - `match`   : même condition, côté JS — une requête interroge toutes les
+ *  - `match`   : même condition, côté JS, une requête interroge toutes les
  *                thématiques d'un coup, il faut ensuite réattribuer chaque
  *                élément. Les deux DOIVENT dire la même chose, d'où leur
  *                voisinage immédiat ici.
- *  - `base`    : équipements toujours actifs pour la thématique — c'est le lien
+ *  - `base`    : équipements toujours actifs pour la thématique, c'est le lien
  *                entre un tag OSM et le filtre correspondant du frontend.
  *  - `defautNom`: nom de repli quand l'élément OSM n'a pas de tag `name`.
  */
+// Base commune aux sept commerces de bouche (cf. le bloc `cafe` plus bas).
+const BASE_CAFE = ['Café', 'Point eau', 'Wc', 'Poubelle'];
+
 export const KINDS = {
   'aire-de-jeux': {
     label: 'Aire de jeux',
@@ -50,11 +53,15 @@ export const KINDS = {
     base: ['Parking', 'Table & banc'],
     defautNom: 'Aire de repos',
   },
+  // Une aire de SERVICE, c'est par définition celle qui a des commerces : d'où
+  // « Café » d'office. L'aire de REPOS n'en a pas : c'est très exactement la
+  // distinction que les deux imports (OSM et IGN) se donnent la peine de tenir,
+  // la brouiller enverrait chercher un café sur un parking avec des tables.
   'aire-de-service': {
     label: 'Aire de service',
     filter: '["highway"="services"]',
     match: (t) => t.highway === 'services',
-    base: ['Parking', 'Wc'],
+    base: ['Parking', 'Wc', 'Café'],
     defautNom: 'Aire de service',
   },
   // Le tag OSM qui décrit exactement l'objet de ce site.
@@ -86,14 +93,71 @@ export const KINDS = {
     base: ['Barbecue'],
     defautNom: 'Foyer',
   },
-  // `amenity=shelter` est majoritairement composé d'abribus : sans l'exclusion
-  // de `shelter_type=public_transport`, on importerait le réseau de bus français.
-  abri: {
-    label: 'Abri',
-    filter: '["amenity"="shelter"]["shelter_type"!="public_transport"]',
-    match: (t) => t.amenity === 'shelter' && t.shelter_type !== 'public_transport',
-    base: ['Abri'],
-    defautNom: 'Abri',
+  // (Une thématique `abri` : `amenity=shelter` hors `shelter_type=public_transport`
+  //, a existé ici. Retirée : même débarrassée des abribus, elle pesait 179 560
+  // lieux, pour l'essentiel des abris de bus mal tagués et des cabanes, qui ne
+  // sont pas des lieux de pique-nique. La clé d'équipement « Abri » a disparu
+  // avec elle du contrat, cf. inc/core/equipements.js.)
+  /* --- Commerces de bouche : sept thématiques, UN seul filtre ------------
+   * Elles partagent toutes la base `Café` : sur la carte on cherche « un
+   * endroit où s'arrêter boire un café », pas à distinguer un pub d'un
+   * fast-food : c'est le `kind`, affiché dans la fiche, qui le dit. S'y
+   * ajoutent `Point eau`, `Wc` et `Poubelle` : un commerce ouvert au public en
+   * a, et c'est ce qu'on vient y chercher quand on pique-nique à côté. On les
+   * pose donc par convention, sans attendre le tag OSM correspondant : qui
+   * n'est renseigné que sur une poignée d'objets.
+   * Volumes FR mesurés (taginfo Geofabrik) : café 17 141, bar 20 712, pub
+   * 4 220, fast-food 30 133, restaurant 91 826, boulangerie 29 436,
+   * pâtisserie 2 715 : soit ~196 000 objets, dont un tiers seulement porte un
+   * `opening_hours` (repris tel quel dans le document, cf. `elementToRaw`). */
+  cafe: {
+    label: 'Café',
+    filter: '["amenity"="cafe"]',
+    match: (t) => t.amenity === 'cafe',
+    base: BASE_CAFE,
+    defautNom: 'Café',
+  },
+  bar: {
+    label: 'Bar',
+    filter: '["amenity"="bar"]',
+    match: (t) => t.amenity === 'bar',
+    base: BASE_CAFE,
+    defautNom: 'Bar',
+  },
+  pub: {
+    label: 'Pub',
+    filter: '["amenity"="pub"]',
+    match: (t) => t.amenity === 'pub',
+    base: BASE_CAFE,
+    defautNom: 'Pub',
+  },
+  restaurant: {
+    label: 'Restaurant',
+    filter: '["amenity"="restaurant"]',
+    match: (t) => t.amenity === 'restaurant',
+    base: BASE_CAFE,
+    defautNom: 'Restaurant',
+  },
+  'fast-food': {
+    label: 'Restauration rapide',
+    filter: '["amenity"="fast_food"]',
+    match: (t) => t.amenity === 'fast_food',
+    base: BASE_CAFE,
+    defautNom: 'Restauration rapide',
+  },
+  boulangerie: {
+    label: 'Boulangerie',
+    filter: '["shop"="bakery"]',
+    match: (t) => t.shop === 'bakery',
+    base: BASE_CAFE,
+    defautNom: 'Boulangerie',
+  },
+  patisserie: {
+    label: 'Pâtisserie',
+    filter: '["shop"="pastry"]',
+    match: (t) => t.shop === 'pastry',
+    base: BASE_CAFE,
+    defautNom: 'Pâtisserie',
   },
   banc: {
     label: 'Banc',
@@ -114,8 +178,17 @@ export const KINDS = {
 /** Thématiques balayées quand la CLI n'en nomme aucune (cf. en-tête). */
 export const DEFAUT = [
   'aire-de-jeux', 'aire-de-repos', 'aire-de-service',
-  'aire-de-pique-nique', 'table-de-pique-nique', 'barbecue', 'foyer', 'abri',
+  'aire-de-pique-nique', 'table-de-pique-nique', 'barbecue', 'foyer',
+  // Commerces de bouche : ~196 000 objets pour la France à eux seuls, soit à
+  // peu près le double du lot précédent. C'est le prix assumé d'un filtre
+  // « café » utile : mais c'est aussi pourquoi `npm run import-pbf` (1 min par
+  // pays) est de loin le meilleur chemin pour un premier chargement, Overpass
+  // restant pour les rafraîchissements ciblés.
+  'cafe', 'bar', 'pub', 'restaurant', 'fast-food', 'boulangerie', 'patisserie',
 ];
+
+/** Les sept thématiques qui partagent le filtre « Café ». */
+export const KINDS_CAFE = ['cafe', 'bar', 'pub', 'restaurant', 'fast-food', 'boulangerie', 'patisserie'];
 
 /** Renvoie true si un tag OSM « oui-ish » (yes/designated/limited/customers). */
 const yesish = (v) => ['yes', 'designated', 'limited', 'customers', 'public'].includes(v);
@@ -127,8 +200,9 @@ const yesish = (v) => ['yes', 'designated', 'limited', 'customers', 'public'].in
  * consommable par `normalizeLieu`.
  *
  * L'enrichissement compte autant que la base : une `tourism=picnic_site` taguée
- * `bbq=yes` + `toilets=yes` + `shelter=yes` doit ressortir sous ces trois
- * filtres, pas seulement sous « Table & banc ».
+ * `bbq=yes` + `toilets=yes` doit ressortir sous ces trois filtres, pas seulement
+ * sous « Table & banc ». (`shelter=yes` n'y figure plus : la clé « Abri » a été
+ * retirée du contrat en même temps que la thématique du même nom.)
  * @param {string} kind
  * @param {Record<string,string>} tags
  */
@@ -141,7 +215,6 @@ function equipementsFromTags(kind, tags = {}) {
   if (yesish(tags.bench) || yesish(tags.table) || yesish(tags.picnic_table)) actifs.add('Table & banc');
   if (yesish(tags.waste_basket) || yesish(tags.waste_disposal)) actifs.add('Poubelle');
   if (yesish(tags.bbq) || yesish(tags.barbecue_grill) || yesish(tags.fireplace)) actifs.add('Barbecue');
-  if (yesish(tags.shelter) || yesish(tags.covered)) actifs.add('Abri');
   if (yesish(tags.parking) || tags.amenity === 'parking') actifs.add('Parking');
   if (tags.leisure === 'playground' || yesish(tags.playground)) actifs.add('Aire de jeux');
 
@@ -156,7 +229,7 @@ function equipementsFromTags(kind, tags = {}) {
  * sinon le libellé générique de la thématique.
  *
  * Mesuré sur la base : 99,5 % des tables de pique-nique et 89 % des aires de jeux
- * n'ont pas de `name` — sans cette dérivation la carte n'affiche qu'un même
+ * n'ont pas de `name` : sans cette dérivation la carte n'affiche qu'un même
  * libellé répété des centaines de milliers de fois.
  * @param {string} kind
  * @param {Record<string,string>} tags
@@ -203,6 +276,13 @@ export function elementToRaw(el, kind, index = null) {
       photos: [],
       equipements: equipementsFromTags(kind, tags),
     },
+    // Horaires d'ouverture, repris TELS QUELS dans leur syntaxe OSM
+    // (« Mo-Fr 08:00-19:00; Sa 09:00-13:00 ») : c'est une grammaire spécifiée,
+    // que le frontend interprète pour dire « ouvert / ferme à 19:00 ». La
+    // réécrire à l'import, ce serait perdre les cas que le lecteur sait traiter
+    // et que le réécrivain ne connaît pas encore. Absent sur les deux tiers des
+    // objets : auquel cas on n'affiche rien plutôt que de deviner.
+    horaires: (tags.opening_hours || '').trim() || null,
   };
 }
 
@@ -261,7 +341,7 @@ export async function postOverpass(query, { timeoutMs = 185000, retries = 1 } = 
         return Array.isArray(json.elements) ? json.elements : [];
       } catch (err) {
         const last = endpoint === ENDPOINTS[ENDPOINTS.length - 1] && attempt === retries;
-        console.warn(`⚠️  Overpass ${endpoint} échec: ${err.message}${last ? ' (cellule ignorée)' : ' — retry'}`);
+        console.warn(`⚠️  Overpass ${endpoint} échec: ${err.message}${last ? ' (cellule ignorée)' : ', retry'}`);
         if (last) return null;
         await sleep(2000 * (attempt + 1)); // backoff avant retry / bascule endpoint
       }

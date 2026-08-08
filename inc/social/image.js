@@ -10,7 +10,7 @@
 // Le résultat est rangé sur S3 sous `og/…` : un robot ne repasse pas souvent,
 // mais quand un lien circule il repasse beaucoup. Sans stockage objet
 // configuré, on renonce simplement à l'image générée et on retombe sur la photo
-// d'origine — jamais d'erreur pour un aperçu.
+// d'origine : jamais d'erreur pour un aperçu.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,7 +135,7 @@ async function imageLieu(ctx, base) {
 
 /**
  * Carte du trajet. La géométrie n'est pas dans l'URL partagée (qui ne porte que
- * les extrémités) : on la redemande à OSRM, une seule fois — le résultat est
+ * les extrémités) : on la redemande à OSRM, une seule fois, le résultat est
  * ensuite servi depuis S3.
  */
 async function imageItineraire(ctx, base) {
@@ -148,7 +148,7 @@ async function imageItineraire(ctx, base) {
   if (!from || !to) return null;
 
   // Les ÉTAPES sont indispensables à la fidélité de l'aperçu. Sans elles, OSRM
-  // rend son itinéraire par défaut — pour un Metz → Vareilles avec deux étapes,
+  // rend son itinéraire par défaut : pour un Metz → Vareilles avec deux étapes,
   // il repassait par Orléans et Lyon, un trajet que l'utilisateur n'a jamais vu.
   // Injectées comme waypoints, elles imposent le tracé exact, et OSRM ne rend
   // alors plus qu'une seule route : la question de l'alternative choisie ne se
@@ -173,7 +173,7 @@ async function imageItineraire(ctx, base) {
 
   // `renderRouteMap` rend `{ image, credit, zoom, tiles }`, pas un Buffer. Il
   // dessine lui-même le point de départ, le drapeau d'arrivée et les pastilles
-  // numérotées des étapes — les mêmes repères que la carte et que le PDF.
+  // numérotées des étapes : les mêmes repères que la carte et que le PDF.
   const carte = await renderRouteMap({
     coordinates: coords, from, to, via, style: ctx.style || 'plan', width: L, height: H,
   });
@@ -184,7 +184,7 @@ async function imageItineraire(ctx, base) {
     .filter(Boolean).join(' · ');
   return await putObject(
     cle,
-    await composer(carte.image, ctx.titre, detail ? `${detail} — les aires de pique-nique du trajet` : 'Pique Nique Finder'),
+    await composer(carte.image, ctx.titre, detail ? `${detail} : les aires de pique-nique du trajet` : 'Pique Nique Finder'),
     'image/jpeg',
   );
 }

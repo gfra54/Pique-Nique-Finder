@@ -1,4 +1,4 @@
-# Pique-nique Finder — v2
+# Pique-nique Finder : v2
 
 Carte des aires de pique-nique françaises. **v2** : un serveur **Node.js / Express**
 unique + **MongoDB** (source de vérité), API REST sous `/api`, frontend statique
@@ -68,7 +68,7 @@ régionales de taginfo. Elles conditionnent l'extension internationale
 (`.tmp/EXTENSION-INTERNATIONALE.md`, lot 1.3) : seuils de zoom du chargement
 lazy, et stratégie de nommage.
 
-**Volumes** — nombre d'objets OSM par pays :
+**Volumes** : nombre d'objets OSM par pays :
 
 | thème | FR | BE | ES | IT | DE | CH | total |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -84,7 +84,7 @@ lazy, et stratégie de nommage.
 | banc *(hors lot)* | 296 884 | 66 013 | 124 436 | 143 147 | 836 964 | 105 158 | 1 572 602 |
 | point-eau *(hors lot)* | 25 789 | 1 045 | 43 508 | 68 151 | 8 795 | 14 866 | 162 154 |
 
-**Taux de nommage** — part des objets portant un tag `name` :
+**Taux de nommage** : part des objets portant un tag `name` :
 
 | thème | FR | BE | ES | IT | DE | CH |
 |---|---:|---:|---:|---:|---:|---:|

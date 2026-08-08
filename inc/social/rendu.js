@@ -1,7 +1,7 @@
 // Sert index.html avec ses balises de partage calculées côté serveur.
 //
 // Monté AVANT `express.static`, sinon le statique répondrait `/` en premier et
-// la page partirait sans balises — même piège que le proxy photo.
+// la page partirait sans balises : même piège que le proxy photo.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -24,12 +24,12 @@ const chargerGabarit = () => (gabarit ??= fs.readFileSync(INDEX, 'utf8'));
 // c'est le CDN qu'on laisse servir sans repasser par nous.
 //
 // `CDN-Cache-Control` prime sur `Cache-Control` chez Cloudflare, ce qui permet
-// de donner zéro au navigateur et beaucoup à l'edge — sans cette séparation, un
+// de donner zéro au navigateur et beaucoup à l'edge : sans cette séparation, un
 // visiteur garderait une page figée dans son propre cache, hors de portée de
 // toute purge.
 const TTL = {
   // Page nue. Son contenu ne dépend de rien, mais elle forme un COUPLE avec
-  // app.js/styles.css, servis par `express.static` en `max-age=0` — donc
+  // app.js/styles.css, servis par `express.static` en `max-age=0` : donc
   // revalidés à chaque visite. Une heure d'edge sur la page, c'était une heure
   // pendant laquelle une mise en ligne servait l'ancien HTML avec le nouveau
   // script : un `getElementById` d'un élément pas encore présent plantait au
@@ -40,7 +40,7 @@ const TTL = {
   // recevoir sa photo via la file à la demande. Quelques minutes suffisent à
   // absorber une rafale de robots sans figer le contenu pour la journée.
   contenu: 600,
-  // Lien court : MUTABLE par conception — tant que son auteur détient le jeton,
+  // Lien court : MUTABLE par conception, tant que son auteur détient le jeton,
   // chaque modification de l'itinéraire est poussée sous le même code, et un
   // lien déjà diffusé doit montrer la dernière version. Une minute suffit à
   // encaisser les robots qui arrivent tous ensemble au premier partage, sans
@@ -89,7 +89,7 @@ async function rendre(req) {
   const base = baseUrl(req);
 
   // Lien court : la requête stockée redonne l'état, donc le contexte. C'est le
-  // lien que les gens partagent réellement — sans cette résolution, tous les
+  // lien que les gens partagent réellement, sans cette résolution, tous les
   // partages auraient le même aperçu générique.
   let params = new URLSearchParams(req.query);
   const code = req.params.id ? String(req.params.id) : null;
@@ -99,7 +99,7 @@ async function rendre(req) {
   }
   // Canonique NORMALISÉE : on écarte l'état de carte (lat/lon/z/eq/panel…), qui
   // ne change pas le contenu. Sans ça, chaque déplacement de carte engendrait
-  // une URL distincte — doublons pour les moteurs, cache CDN inutilisable.
+  // une URL distincte : doublons pour les moteurs, cache CDN inutilisable.
   const url = urlCanonique(base, params, code);
 
   const ctx = await contexte(params);

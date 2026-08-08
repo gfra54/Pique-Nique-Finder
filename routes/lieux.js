@@ -25,7 +25,7 @@ function parseNum(v) {
 }
 
 /**
- * GET /api/lieux — liste normalisée (équivalent du dump inline de index.php).
+ * GET /api/lieux : liste normalisée (équivalent du dump inline de index.php).
  * Query (tous optionnels) : bbox, eq (répétable), note_min, note_max, updated_since.
  */
 router.get('/', handleResponse(async (req) => {
@@ -42,7 +42,7 @@ router.get('/', handleResponse(async (req) => {
   return await listLieux(filters);
 }));
 
-/** GET /api/lieux/:id — détail (ajoute description). 404 si inconnu. */
+/** GET /api/lieux/:id, détail (ajoute description). 404 si inconnu. */
 router.get('/:id', handleResponse(async (req, res) => {
   const lieu = await getLieu(req.params.id);
   if (!lieu) {

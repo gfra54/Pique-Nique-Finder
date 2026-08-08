@@ -3,7 +3,7 @@ const USER_AGENT =
 
 /**
  * Récupère le texte d'une URL avec timeout, User-Agent explicite et quelques
- * retries. Renvoie `null` en cas d'échec (jamais d'exception) — le grabber
+ * retries. Renvoie `null` en cas d'échec (jamais d'exception) : le grabber
  * traite un `null` comme « fiche à ignorer » (§7.5), garantissant qu'aucun
  * document partiel n'est écrit.
  *

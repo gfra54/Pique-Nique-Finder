@@ -2,7 +2,7 @@
 //
 // Les imports fabriquent désormais le nom au write time (cf. `nommerElement`),
 // mais la base contient des centaines de milliers d'objets importés avant, tous
-// nommés du libellé générique de leur thématique — « Table de pique-nique »
+// nommés du libellé générique de leur thématique : « Table de pique-nique »
 // répété 140 000 fois. Ce script rejoue la dérivation sur l'existant, sans
 // ré-importer quoi que ce soit.
 //
@@ -142,11 +142,11 @@ async function main() {
 
   const pays = o.pays || (await toponymesCol().distinct('pays')).filter(Boolean).sort();
   if (!pays.length) {
-    console.log('ℹ️  Collection `toponymes` vide — lancez d\'abord « npm run toponymes -- --pays=FR ».');
+    console.log('ℹ️  Collection `toponymes` vide : lancez d\'abord « npm run toponymes -- --pays=FR ».');
     await close(); process.exit(0);
   }
 
-  console.log(`🏷️  Nommage — pays : ${pays.join(', ')}${o.dryRun ? ' · DRY-RUN (aucune écriture)' : ''}`);
+  console.log(`🏷️  Nommage : pays : ${pays.join(', ')}${o.dryRun ? ' · DRY-RUN (aucune écriture)' : ''}`);
   const stats = { vus: 0, derives: 0, osm: 0, sansToponyme: 0, exemples: [] };
   const t0 = Date.now();
   for (const code of pays) await traiterPays(code, o, stats);
@@ -154,7 +154,7 @@ async function main() {
   if (stats.exemples.length) console.log(`\nExemples :\n   ${stats.exemples.join('\n   ')}`);
   console.log(
     `\n✅ ${stats.derives} lieu(x) nommé(s) par toponyme, ${stats.osm} étiqueté(s) « osm », ` +
-    `${stats.sansToponyme} hors de portée d'un toponyme — sur ${stats.vus} examinés ` +
+    `${stats.sansToponyme} hors de portée d'un toponyme : sur ${stats.vus} examinés ` +
     `en ${Math.round((Date.now() - t0) / 1000)}s${o.dryRun ? ' (rien écrit)' : ''}`,
   );
   await close();

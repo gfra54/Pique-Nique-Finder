@@ -1,7 +1,7 @@
 // Surcharge manuelle des coordonnées GPS (data/coords-overrides.json).
 //
 // Un seul fichier éditable à la main : { "<id>": { latitude, longitude } }.
-// Alimente le paramètre `override` de `normalizeLieu` (contrat §1.7) — utilisé au
+// Alimente le paramètre `override` de `normalizeLieu` (contrat §1.7) : utilisé au
 // grab (fiches neuves) et par `npm run overrides` (application immédiate en base).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,7 @@ const toNum = (v) => {
 /**
  * Charge les surcharges de coordonnées depuis le fichier JSON local.
  * Ignore silencieusement le fichier absent/illisible et les entrées incomplètes
- * (latitude ou longitude à null) — pratique pour scaffolder une entrée à remplir.
+ * (latitude ou longitude à null) : pratique pour scaffolder une entrée à remplir.
  * @returns {Map<string,{latitude:number, longitude:number}>}
  */
 export function loadCoordsOverrides() {

@@ -11,7 +11,7 @@ const router = express.Router();
 export const routePath = '/lieux';
 
 /**
- * POST /api/lieux/:id/photos — signale qu'une fiche vient d'être ouverte.
+ * POST /api/lieux/:id/photos, signale qu'une fiche vient d'être ouverte.
  *
  * Le filtrage est fait ICI plutôt que dans le worker : la route est publique et
  * la file ne doit contenir que du travail réel. Un lieu déjà photographié (ou
@@ -29,7 +29,7 @@ router.post('/:id/photos', handleResponse(async (req, res) => {
   return { queued, reason: queued ? null : 'file-indisponible-ou-deja-en-attente' };
 }));
 
-/** GET /api/lieux/photos-queue — taille de la file (supervision). */
+/** GET /api/lieux/photos-queue : taille de la file (supervision). */
 router.get('/photos-queue', handleResponse(async () => ({ pending: await queueSize() })));
 
 export default router;

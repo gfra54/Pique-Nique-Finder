@@ -2,7 +2,7 @@
 //
 // Alimentée par l'ouverture d'une fiche côté carte (POST /api/lieux/:id/photos),
 // vidée toutes les minutes par inc/photos/worker.js. Structure : un SET, pas une
-// liste — dix clics sur la même épingle ne doivent produire qu'un seul travail,
+// liste, dix clics sur la même épingle ne doivent produire qu'un seul travail,
 // et `SPOP` retire les ids au moment où il les distribue, donc deux passages qui
 // se chevauchent ne traitent jamais le même lieu.
 import { getRedis } from '../core/redis.js';
@@ -10,7 +10,7 @@ import { getRedis } from '../core/redis.js';
 export const QUEUE_KEY = 'picnic:photos:queue';
 
 // Garde-fou : la file est alimentée par une route publique. Au-delà, on refuse
-// d'empiler — les ids en trop reviendront au prochain clic, rien n'est perdu.
+// d'empiler, les ids en trop reviendront au prochain clic, rien n'est perdu.
 export const MAX_QUEUE = 1000;
 
 /**
@@ -33,7 +33,7 @@ export async function takeLieux(n) {
   const redis = await getRedis();
   if (!redis) return [];
   // `sPopCount`, PAS `sPop(key, n)` : depuis node-redis v5 le second argument de
-  // `sPop` est ignoré et un seul membre revient — le lot se réduisait à 1 lieu.
+  // `sPop` est ignoré et un seul membre revient, le lot se réduisait à 1 lieu.
   const ids = await redis.sPopCount(QUEUE_KEY, n);
   if (!ids) return [];
   return Array.isArray(ids) ? ids : [ids];

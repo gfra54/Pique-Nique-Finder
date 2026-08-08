@@ -2,7 +2,7 @@
 //
 // Appelé par `normalizeLieu` à CHAQUE écriture : doit être purement local et
 // rapide. `frontieres.json` est produit par `tools/build-frontieres.js` depuis
-// Natural Earth 1:10m, simplifié à ~1,1 km — seuls les lieux situés à moins
+// Natural Earth 1:10m, simplifié à ~1,1 km, seuls les lieux situés à moins
 // d'un kilomètre d'une frontière peuvent être mal attribués, ce qui est sans
 // conséquence pour un champ qui sert au filtrage et au debug.
 //
@@ -72,7 +72,7 @@ function dansPolygone(anneaux, lat, lon) {
 /* --- Repli côtier -------------------------------------------------------- */
 // Le trait de côte de Natural Earth 1:10m est trop grossier pour les villes du
 // littoral : Ajaccio, Saint-Pierre de La Réunion et Mamoudzou sont EN MER dans
-// la donnée source — ce n'est pas un effet de la simplification, c'est vrai du
+// la donnée source, ce n'est pas un effet de la simplification, c'est vrai du
 // fichier brut. Sans repli, une aire de pique-nique en bord de mer n'aurait pas
 // de pays. On rattache donc un point non contenu au pays dont la frontière est
 // la plus proche, dans la limite de RAYON_REPLI. Au-delà, c'est la haute mer.
@@ -110,7 +110,7 @@ const elargir = (bbox, metres) => {
 /**
  * Code ISO 3166-1 alpha-2 du pays de ce point, ou `null` (haute mer,
  * coordonnées inexploitables). Un point non contenu mais situé à moins de
- * 12 km d'une frontière est rattaché au pays le plus proche — cf. repli côtier.
+ * 12 km d'une frontière est rattaché au pays le plus proche : cf. repli côtier.
  * @param {number} lat
  * @param {number} lon
  * @returns {string|null}

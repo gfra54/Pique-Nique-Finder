@@ -1,6 +1,7 @@
 import express from 'express';
 import { lieuxCol } from '../db.js';
 import { buildRouteSheet } from '../inc/print/routesheet.js';
+import { galerieDe, nomEffectif } from '../inc/lieux/admin.js';
 
 const router = express.Router();
 export const routePath = '/print';
@@ -27,6 +28,26 @@ const kindLabel = (doc) => {
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 
+// Bandeau de photos de la fiche : au-delà, le bloc de l'étape mangerait la page
+// (et les vues suivantes sont rarement informatives).
+const PHOTOS_MAX = 6;
+
+/**
+ * Toutes les photos d'un lieu, dans le même ordre d'utilité que la galerie du
+ * site : photos ajoutées à la main, vues niveau rue, photos de la fiche, puis la
+ * vue aérienne, qui existe partout et ne doit donc jamais passer devant une
+ * vraie photo du lieu. Les masquages et l'ordre décidés dans le tableau de bord
+ * s'appliquent ici aussi : le papier et l'écran montrent la même fiche.
+ */
+const photosOf = (doc) =>
+  galerieDe(doc).map((p) => ({ url: p.url, credit: p.credit })).slice(0, PHOTOS_MAX);
+
+/** Polyligne `[[lon,lat], …]` validée et bornée. */
+const coords = (v, max) => (Array.isArray(v)
+  ? v.filter((c) => Array.isArray(c) && c.length >= 2
+      && Number.isFinite(c[0]) && Number.isFinite(c[1])).slice(0, max)
+  : []);
+
 /** Point { lat, lon, label } validé, ou null. */
 function point(p) {
   if (!p) return null;
@@ -36,7 +57,7 @@ function point(p) {
 }
 
 /**
- * POST /api/print/itineraire — feuille de route PDF.
+ * POST /api/print/itineraire : feuille de route PDF.
  *
  * Le client envoie l'itinéraire déjà calculé (géométrie simplifiée, tronçons,
  * totaux) et la LISTE D'IDS des étapes ; le serveur récupère lui-même les
@@ -47,11 +68,7 @@ router.post('/itineraire', async (req, res) => {
   try {
     const b = req.body || {};
     const from = point(b.from), to = point(b.to);
-    const coordinates = Array.isArray(b.route && b.route.coordinates)
-      ? b.route.coordinates
-        .filter((c) => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]))
-        .slice(0, 4000)
-      : [];
+    const coordinates = coords(b.route && b.route.coordinates, 4000);
     if (!from || !to || coordinates.length < 2) {
       return res.status(400).json({ error: 'itinéraire incomplet' });
     }
@@ -65,20 +82,12 @@ router.post('/itineraire', async (req, res) => {
     const etapes = ids.map((id) => {
       const d = byId.get(id);
       if (!d) return null;
-      // Même ordre de préférence que la galerie du site : vue niveau rue,
-      // sinon photo de la fiche, sinon (seulement) la vue aérienne.
-      const views = (d.photosStreet || []).filter((p) => p && p.url);
-      const street = views.find((p) => p.provider !== 'aerien');
-      const aerial = views.find((p) => p.provider === 'aerien');
-      const own = d.photos && d.photos[0];
-      const best = street || (own ? { url: own, attribution: 'pique-nique.info' } : aerial);
       return {
         id,
-        nom: d.nom || id,
+        nom: nomEffectif(d) || id,
         lat: d.latitude,
         lon: d.longitude,
-        photo: (best && best.url) || null,
-        credit: (best && best.attribution) || '',
+        photos: photosOf(d),
         equipements: d.equipementsActifs || [],
         noteAvg: d.noteAvg ?? null,
         noteCount: d.noteCount || 0,
@@ -86,8 +95,13 @@ router.post('/itineraire', async (req, res) => {
       };
     }).filter((e) => e && Number.isFinite(e.lat) && Number.isFinite(e.lon));
 
-    const legs = (Array.isArray(b.legs) ? b.legs : [])
-      .map((l) => ({ distance: num(l.distance) || 0, duration: num(l.duration) || 0 }));
+    // Tronçons : chiffres + géométrie propre au tronçon (déjà simplifiée par le
+    // client), qui sert à composer l'aperçu de carte de la feuille de route.
+    const legs = (Array.isArray(b.legs) ? b.legs : []).slice(0, 41).map((l) => ({
+      distance: num(l.distance) || 0,
+      duration: num(l.duration) || 0,
+      coordinates: coords(l && l.coordinates, 1500),
+    }));
 
     const pdf = await buildRouteSheet({
       from,
@@ -103,6 +117,8 @@ router.post('/itineraire', async (req, res) => {
         ? { distance: num(b.base.distance), duration: num(b.base.duration) }
         : null,
       mode: b.mode === 'bike' ? 'bike' : 'car',
+      // Heure de départ saisie sur le site (« HH:MM »), si elle l'est.
+      start: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.start || '')) ? String(b.start) : null,
       style: String(b.style || 'plan'),
       durationFactor: num(b.durationFactor) || 1,
       // Liens du PDF : l'origine réelle du site (derrière proxy, `trust proxy`

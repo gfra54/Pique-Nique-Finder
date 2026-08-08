@@ -9,7 +9,7 @@
 //
 // L'interface est en français quel que soit le pays (les libellés de repli le
 // sont déjà : « Table de pique-nique » à Berlin comme à Nantes), donc la règle
-// s'applique partout — « Aire de jeux de Bahnhofstrasse » reste lisible.
+// s'applique partout, « Aire de jeux de Bahnhofstrasse » reste lisible.
 
 // Mots communs ouvrant un toponyme, par genre. Volontairement court : ce qui
 // n'y figure pas est traité comme un nom propre, ce qui est le cas le plus

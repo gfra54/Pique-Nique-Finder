@@ -2,7 +2,7 @@
 //
 // Toutes les minutes : on retire un lot d'ids de la file Redis, on récupère
 // leurs photos, on s'arrête. Les 120 000 lieux jamais photographiés rendent un
-// passage exhaustif irréaliste ; la file inverse le problème — seul ce qu'un
+// passage exhaustif irréaliste ; la file inverse le problème, seul ce qu'un
 // visiteur a réellement ouvert est traité.
 import cron from 'node-cron';
 import { lieuxCol } from '../../db.js';
@@ -45,7 +45,7 @@ export async function drainPhotoQueue(opts = {}) {
       .toArray();
 
     const stats = { taken: ids.length, ok: 0, vide: 0, ignores: ids.length - docs.length };
-    if (stats.ignores) log(`   ${stats.ignores} déjà traité(s) depuis l'empilage — ignoré(s)`);
+    if (stats.ignores) log(`   ${stats.ignores} déjà traité(s) depuis l'empilage : ignoré(s)`);
 
     for (const doc of docs) {
       const prefix = `   #${doc._id} ${(doc.nom || '').slice(0, 38)}`;

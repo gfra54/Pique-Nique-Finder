@@ -5,7 +5,7 @@
 // fichier local sur S3 sous la même clé (`<prefix>/<id>-<fournisseur>.jpg`) puis
 // réécrit l'URL dans `photosStreet[]` et `photoStreet`.
 //
-// REPRISE : c'est la mise à jour Mongo qui fait avancer le curseur — un lieu
+// REPRISE : c'est la mise à jour Mongo qui fait avancer le curseur, un lieu
 // dont les URL ont été réécrites sort du filtre. Le script se relance donc sans
 // refaire le travail déjà fait, et une interruption au pire réenvoie les vues
 // d'un seul lieu (l'écriture S3 est idempotente, même clé, même contenu).
@@ -82,7 +82,7 @@ async function migrerLieu(doc, o) {
     if (!entry || typeof entry.url !== 'string') { vues.push(entry); continue; }
     const file = fileFor(doc._id, entry.provider);
 
-    // Cas 2 — URL absolue de bucket : rien à envoyer, juste à remettre le
+    // Cas 2 : URL absolue de bucket : rien à envoyer, juste à remettre le
     // chemin proxy. Les octets sont déjà là-haut.
     if (!LOCAL_URL_RE.test(entry.url)) {
       vues.push({ ...entry, url: proxyUrl(file), storage: 's3' });
@@ -100,7 +100,7 @@ async function migrerLieu(doc, o) {
       buf = await fs.readFile(local);
     } catch {
       // Fichier disparu : on marque plutôt que d'inventer une référence S3 qui
-      // pointerait dans le vide — et pour ne pas resélectionner ce lieu à vie.
+      // pointerait dans le vide, et pour ne pas resélectionner ce lieu à vie.
       res.manquants++;
       vues.push({ ...entry, storage: 'absent' });
       modifie = true;
@@ -142,7 +142,7 @@ async function main() {
   }
   if (!s3Enabled()) {
     console.error(
-      '❌ S3 n\'est pas configuré (mode « ' + storageMode() + ' ») — renseignez S3_ENDPOINT,\n' +
+      '❌ S3 n\'est pas configuré (mode « ' + storageMode() + ' ») : renseignez S3_ENDPOINT,\n' +
       '   S3_BUCKET, S3_ACCESS_KEY_ID et S3_SECRET_ACCESS_KEY dans .env (cf. .env.modele).',
     );
     process.exit(1);
@@ -151,7 +151,7 @@ async function main() {
   await connect();
   const total = await lieuxCol().countDocuments(QUERY);
   console.log(
-    `📦 Migration des photos vers S3 — ${total} lieu(x) à traiter · ` +
+    `📦 Migration des photos vers S3 : ${total} lieu(x) à traiter · ` +
       `${o.parallele} envois simultanés${o.dryRun ? ' · DRY-RUN' : ''}` +
       `${o.supprimer ? ' · suppression des fichiers locaux' : ''}`,
   );
@@ -200,7 +200,7 @@ async function main() {
 
   const secs = Math.round((Date.now() - started) / 1000);
   console.log(
-    `✅ terminé en ${Math.floor(secs / 60)} min ${secs % 60}s — ${stats.lieux} lieu(x), ` +
+    `✅ terminé en ${Math.floor(secs / 60)} min ${secs % 60}s : ${stats.lieux} lieu(x), ` +
       `${stats.vues} vue(s) envoyée(s) (${fmtOctets(stats.octets)})` +
       `${stats.recolles ? `, ${stats.recolles} URL recollée(s) sur le proxy` : ''}` +
       `${stats.manquants ? `, ${stats.manquants} fichier(s) local(aux) introuvable(s)` : ''}` +

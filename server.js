@@ -23,11 +23,14 @@ import * as equipements from './routes/equipements.js';
 import * as admin from './routes/admin.js';
 import * as itineraires from './routes/itineraires.js';
 import * as print from './routes/print.js';
+import * as auth from './routes/auth.js';
+import * as voyages from './routes/voyages.js';
+import { attacherUtilisateur } from './inc/auth/middleware.js';
 
 // L'ordre compte : trois routers partagent le préfixe /lieux. `photos` passe en
-// premier — sinon son `GET /photos-queue` serait avalé par le `GET /:id` de
+// premier, sinon son `GET /photos-queue` serait avalé par le `GET /:id` de
 // `lieux`, qui répondrait « Lieu not found » pour l'id « photos-queue ».
-const routes = { photos, clusters, lieux, notes, equipements, admin, itineraires, print };
+const routes = { photos, clusters, lieux, notes, equipements, admin, itineraires, print, auth, voyages };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -41,6 +44,14 @@ app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
   referrerPolicy: false,
+  // COOP assoupli d'un cran : `same-origin`, le défaut de helmet, COUPE le lien
+  // `window.opener` entre la page et les fenêtres qu'elle ouvre. La connexion
+  // Google se fait dans une popup qui rend son résultat par `opener.postMessage`
+  // : sous `same-origin`, elle échoue sur « window.opener is null » après que
+  // l'utilisateur a saisi son mot de passe, c'est-à-dire au pire moment.
+  // `same-origin-allow-popups` garde l'isolation vis-à-vis des fenêtres qui NOUS
+  // ouvriraient, et n'ouvre l'exception que pour celles que nous ouvrons.
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
 }));
 // CORS UNIQUEMENT sur l'API, pas sur les pages.
 //
@@ -48,10 +59,16 @@ app.use(helmet({
 // `Vary: Origin`. Or Cloudflare refuse de mettre en cache toute réponse dont le
 // `Vary` porte autre chose qu'`Accept-Encoding` : appliqué à la racine, ce
 // middleware condamnait chaque page au statut DYNAMIC, quels que soient les
-// en-têtes de cache. Le HTML n'a de toute façon aucun besoin de CORS — il est
+// en-têtes de cache. Le HTML n'a de toute façon aucun besoin de CORS : il est
 // chargé par navigation, pas par XHR d'une autre origine.
 app.use('/api', cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin }));
 app.use(express.json());
+
+// Session lue sur TOUTES les routes /api : `req.user` vaut null quand personne
+// n'est connecté, et c'est un cas parfaitement normal, la carte, les filtres,
+// les itinéraires partagés fonctionnent sans compte. Seules les routes qui le
+// demandent expressément (`exigerUtilisateur`) exigent une session.
+app.use('/api', attacherUtilisateur);
 
 // L'app tourne derrière un reverse-proxy (pm2 sur 8421, nginx devant) qui pose
 // `X-Forwarded-For`. Sans ce réglage, express-rate-limit lève
@@ -72,6 +89,10 @@ app.use('/api/lieux', rateLimit({ windowMs: 60_000, max: 120, standardHeaders: t
 app.use('/api/itineraires', rateLimit({ windowMs: 60_000, max: 90, standardHeaders: true, legacyHeaders: false }));
 // Feuille de route PDF : coûteuse (tuiles + photos + rendu) → quota serré.
 app.use('/api/print', rateLimit({ windowMs: 60_000, max: 12, standardHeaders: true, legacyHeaders: false }));
+// Authentification : quota serré, c'est la porte d'entrée d'une attaque par
+// force brute sur les mots de passe. 20 tentatives par minute et par IP laissent
+// largement la place aux fautes de frappe, pas à un dictionnaire.
+app.use('/api/auth', rateLimit({ windowMs: 60_000, max: 20, standardHeaders: true, legacyHeaders: false }));
 
 // Montage automatique des routers sous /api/<routePath>.
 for (const name in routes) {
@@ -85,13 +106,34 @@ for (const name in routes) {
 }
 
 // Pages HTML : servies par `servirPage`, qui calcule les balises Open Graph
-// côté serveur — les robots des réseaux sociaux n'exécutent pas JavaScript,
+// côté serveur, les robots des réseaux sociaux n'exécutent pas JavaScript,
 // donc une carte de partage ne peut pas être posée depuis app.js.
 // AVANT express.static, sinon le statique répondrait `/` sans les balises.
 // Les liens courts /i/<code> résolvent en plus la requête stockée pour retrouver
 // le lieu ou l'itinéraire partagé. (Les assets d'index.html sont en absolu.)
+// La racine EST la carte, et le reste : c'est l'adresse que portent tous les
+// permalinks déjà partagés (`/?lat=…&lon=…&z=…`). La page de présentation vit à
+// côté, sur `/accueil` : elle sert d'entrée à qui découvre l'outil, pas de péage
+// à qui reçoit un lien.
 app.get('/', servirPage);
 app.get('/i/:id', servirPage);
+
+// Présentation et pages légales : URI propres, sans `.html`. Déclarées explicitement plutôt que
+// par l'option `extensions` d'express.static, qui rendrait TOUTE page atteignable
+// sous deux adresses (`/x` et `/x.html`) : deux URL pour un même contenu, ce que
+// ni un moteur de recherche ni la console Google n'aiment. Ce sont les adresses
+// à déclarer dans l'écran de consentement OAuth.
+// `/admin` en fait partie : la page elle-même est publique (c'est du HTML et du
+// JS, elle ne contient rien), tout ce qu'elle affiche vient de `/api/admin/*`,
+// qui exige le rôle. Un visiteur sans droits n'y voit qu'un message.
+for (const [uri, fichier] of [
+  ['/accueil', 'accueil.html'],
+  ['/confidentialite', 'confidentialite.html'],
+  ['/conditions', 'conditions.html'],
+  ['/admin', 'admin.html'],
+]) {
+  app.get(uri, (_req, res) => res.sendFile(path.join(__dirname, 'public', fichier)));
+}
 
 // Photos : le chemin est le même qu'avant, le contenu vient du bucket S3.
 // AVANT express.static, sinon un fichier encore présent dans public/photos/street

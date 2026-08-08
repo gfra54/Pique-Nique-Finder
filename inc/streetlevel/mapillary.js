@@ -1,7 +1,7 @@
 // Fournisseur Mapillary (API Graph v4, token client gratuit).
 //
 // Deuxième étage : correct en urbain, aléatoire en rural. Nécessite
-// MAPILLARY_TOKEN (format « MLY|… », Developer Portal) — sans lui, l'étage est
+// MAPILLARY_TOKEN (format « MLY|… », Developer Portal), sans lui, l'étage est
 // simplement sauté.
 //
 // Deux contraintes de l'API :
@@ -62,7 +62,7 @@ export async function find(lat, lng, { radius = MAX_RADIUS, maxOffAxis = 70, tim
     distance: Math.round(best.dist),
     azimuth: best.azimuth,
     // Convention GPano : `compass_angle` est le cap du CENTRE de
-    // l'équirectangulaire (vérifié sur un 360 place de l'Hôtel-de-Ville — le
+    // l'équirectangulaire (vérifié sur un 360 place de l'Hôtel-de-Ville, le
     // bâtiment, à 159° de la caméra, tombe bien au centre du recadrage).
     // Panoramax utilise l'autre convention, d'où ce champ par fournisseur.
     azimuthAt: 'center',

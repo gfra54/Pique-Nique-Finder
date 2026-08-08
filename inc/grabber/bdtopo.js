@@ -28,12 +28,14 @@ const KIND_BY_NATURE = {
   'Aire de service': 'aire-de-service',
 };
 
-// Équipements de base par thématique — alignés sur l'import OSM
+// Équipements de base par thématique : alignés sur l'import OSM
 // (inc/grabber/overpass.js) : une aire de repos a un parking et des tables, une
 // aire de service un parking et des sanitaires.
+// (« Café » sur l'aire de service seulement : cf. la même règle dans
+// inc/grabber/overpass.js, une aire de repos n'a pas de commerce.)
 const BASE_EQ = {
   'aire-de-repos': ['Parking', 'Table & banc'],
-  'aire-de-service': ['Parking', 'Wc'],
+  'aire-de-service': ['Parking', 'Wc', 'Café'],
 };
 
 /**
@@ -87,7 +89,7 @@ export function centroidOf(geometry) {
   if (!polygons || !polygons.length) return null;
 
   // Anneau extérieur le plus étendu (une aire peut être scindée en plusieurs
-  // emprises — parking + station : on garde la principale).
+  // emprises : parking + station : on garde la principale).
   let best = null;
   let bestSpan = -1;
   for (const poly of polygons) {
@@ -148,7 +150,7 @@ export function aireToRaw(feature) {
   const id = `ign:${p.cleabs}`;
   const commune = (p.commune || '').trim();
   const defaut = kind === 'aire-de-service' ? 'Aire de service' : 'Aire de repos';
-  const nom = (p.toponyme || '').trim() || (commune ? `${defaut} — ${commune}` : defaut);
+  const nom = (p.toponyme || '').trim() || (commune ? `${defaut} : ${commune}` : defaut);
 
   return {
     _id: id,

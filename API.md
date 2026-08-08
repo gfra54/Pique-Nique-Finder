@@ -1,4 +1,4 @@
-# API.md — Backend REST Node pour la carte des aires de pique-nique
+# API.md : Backend REST Node pour la carte des aires de pique-nique
 
 Ce document décrit comment construire l'**API Node** qui sert les données à
 l'app mobile (`APP.md`) et, à terme, pourrait remplacer le rendu inline de
@@ -185,7 +185,7 @@ Pour respecter les quotas Photon/Nominatim/OSRM et ajouter du cache (cf. `APP.md
 
 ---
 
-## 5. Service `store` — lecture & normalisation (cœur porté de `index.php`)
+## 5. Service `store` : lecture & normalisation (cœur porté de `index.php`)
 
 La normalisation aujourd'hui faite par `index.php` au runtime est centralisée ici.
 **Recommandation perf** : construire un **index mémoire** au démarrage + après
@@ -267,7 +267,7 @@ deux fiches (comme `usleep(200000)`).
 
 ### 6.1 Liste des départements
 Identique à `get_departements()` : `01..19`, `21..95`, `2A`, `2B`, `971`, `972`,
-`973`, `974`, `976` (le `20` est exclu — Corse via 2A/2B).
+`973`, `974`, `976` (le `20` est exclu, Corse via 2A/2B).
 
 ```ts
 export function getDepartements(): string[] {
@@ -277,7 +277,7 @@ export function getDepartements(): string[] {
 }
 ```
 
-### 6.2 Phase 1 — collecte des ids
+### 6.2 Phase 1 : collecte des ids
 Pour chaque département : récupérer la page de recherche, en cache disque.
 > **Différence avec `lieux.php`** : le PHP met la page département en cache « pour
 > toujours ». Pour qu'un grab régulier **découvre les nouvelles aires**, on
@@ -301,7 +301,7 @@ async function collectIds(dep: string, ttlMs: number): Promise<string[]> {
 }
 ```
 
-### 6.3 Phase 2 — scraping des fiches (`scrapeAireDetail`, port cheerio de `scrape_aire_detail`)
+### 6.3 Phase 2 : scraping des fiches (`scrapeAireDetail`, port cheerio de `scrape_aire_detail`)
 
 ```ts
 import * as cheerio from "cheerio";
@@ -453,7 +453,7 @@ app.listen(Number(process.env.PORT ?? 3000), () => {
 | `DEP_TTL_DAYS` | `7` | Fraîcheur du cache des pages département |
 | `GRAB_THROTTLE_MS` | `200` | Délai entre 2 fiches |
 | `CORS_ORIGIN` | `*` | Origine autorisée |
-| `ADMIN_TOKEN` | — | (option) protège `POST /admin/grab` |
+| `ADMIN_TOKEN` | : | (option) protège `POST /admin/grab` |
 
 ---
 

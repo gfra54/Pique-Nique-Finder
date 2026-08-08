@@ -31,7 +31,7 @@ const USER_AGENT = 'pique-nique-finder/2.0 (import stations-service, quotidien)'
  * Télécharge l'intégralité du flux (≈ 9 800 points de vente).
  *
  * On passe par `/exports/json` et non `/records` : ce dernier plafonne
- * `offset + limit` à 10 000, soit à peine plus que le nombre de stations — une
+ * `offset + limit` à 10 000, soit à peine plus que le nombre de stations : une
  * pagination qui casserait au premier point de vente supplémentaire.
  *
  * @param {{pop?: 'A'|'R', timeoutMs?: number}} [opts] `pop` restreint aux
@@ -54,11 +54,19 @@ export async function fetchStations({ pop, timeoutMs = 120000 } = {}) {
 }
 
 // Services du flux → clés du contrat d'équipements. Volontairement avare : on
-// ne mappe que ce qui correspond vraiment (« Bar » n'est pas une table de
-// pique-nique, « Piste poids lourds » n'est pas un parking de repos).
+// ne mappe que ce qui correspond vraiment (« Piste poids lourds » n'est pas un
+// parking de repos). Quatre services valent « Café » : sur une station, de quoi
+// boire ou manger est ATTESTÉ par le flux et n'a donc pas à être présumé,
+// 4 312 boutiques alimentaires, 1 992 restaurations à emporter, 1 241 sur place
+// et 608 bars sur ~9 800 points de vente. Une station qui n'en déclare aucun
+// n'aura pas la clé, et c'est l'information juste.
 const SERVICE_MAP = {
   'Toilettes publiques': 'Wc',
   'Aire de camping-cars': 'Camping-car',
+  'Boutique alimentaire': 'Café',
+  'Restauration à emporter': 'Café',
+  'Restauration sur place': 'Café',
+  Bar: 'Café',
 };
 
 /**
@@ -99,7 +107,7 @@ function buildDescription(rec) {
  * Projette un enregistrement du flux vers une fiche brute prête pour
  * `normalizeLieu`, ou `null` si la géolocalisation est inexploitable.
  *
- * L'`_id` est préfixé `fuel:` — aucune collision avec les ids numériques de
+ * L'`_id` est préfixé `fuel:`, aucune collision avec les ids numériques de
  * pique-nique.info ni avec les `osm:` / `ign:`.
  *
  * @param {object} rec enregistrement Opendatasoft
@@ -121,7 +129,7 @@ export function stationToRaw(rec) {
     lon,
     raw: {
       id: `fuel:${rec.id}`,
-      nom: ville ? `Station-service — ${ville}` : 'Station-service',
+      nom: ville ? `Station-service, ${ville}` : 'Station-service',
       description: buildDescription(rec),
       latitude: lat,
       longitude: lon,
